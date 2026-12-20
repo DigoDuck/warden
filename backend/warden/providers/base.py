@@ -14,7 +14,7 @@ contract. The router (week 8) picks a provider per task, never per iteration.
 from collections.abc import Sequence
 from typing import Any, Final, Literal, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 # Every terminal and continuation signal the API can return. Taken from the SDK's own
 # Literal rather than from memory: `model_context_window_exceeded` is easy to miss and is
@@ -122,10 +122,20 @@ class Completion(BaseModel):
     # Completion built by hand: pricing then behaves as before.
     requested_model: str | None = None
 
+    @field_validator("model")
+    @classmethod
+    def _cut_the_echoed_model(cls, value: str) -> str:
+        # Cut, not rejected: a rejection is a ValueError in the mapper, which would become a
+        # ProviderError carrying the same overlong name.
+        return value[:MAX_MODEL_NAME_CHARS]
+
 
 # Provider error text is untrusted (it can echo request content) and lands in a row, an event and
 # an audit entry, so it is cut here, once, where the error is built.
 MAX_PROVIDER_ERROR_DETAIL_CHARS: Final = 300
+# The width of `model_calls.model`. The model name a response echoes is untrusted, and a longer one
+# would make the row of a call that was paid for fail to insert.
+MAX_MODEL_NAME_CHARS: Final = 128
 
 
 class ProviderError(Exception):
@@ -145,13 +155,15 @@ class ProviderError(Exception):
     ) -> None:
         self.provider = provider
         # The requested model. `response_model` is what answered, when anything did.
-        self.model = model
+        self.model = model[:MAX_MODEL_NAME_CHARS]
         self.error_type = error_type
         self.detail = detail[:MAX_PROVIDER_ERROR_DETAIL_CHARS]
         self.status_code = status_code
         # Set only when a response arrived: that call was billed even though it was unusable.
         self.usage = usage
-        self.response_model = response_model
+        self.response_model = (
+            response_model[:MAX_MODEL_NAME_CHARS] if response_model is not None else None
+        )
         super().__init__(str(self))
 
     def __str__(self) -> str:

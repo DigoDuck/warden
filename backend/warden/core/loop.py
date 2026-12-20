@@ -1738,7 +1738,7 @@ async def fail_after_internal_error(
 
     The caller is the worker's last-resort guard, and it has no `run_task` state left (that
     frame is gone), so everything is read back from what was committed: the task row, the
-    cost of its `model_calls`, and how many iterations it started. Only a task that is still
+    cost of its `model_calls`, and the highest iteration it started. Only a task that is still
     RUNNING or VERIFYING is closed. A terminal task is already decided, and a task parked in
     WAITING_APPROVAL belongs to a human; either way this returns None and touches nothing.
 
@@ -1754,10 +1754,12 @@ async def fail_after_internal_error(
     spent = await session.scalar(
         select(func.coalesce(func.sum(ModelCall.cost_usd), 0)).where(ModelCall.task_id == task_id)
     )
+    # The highest `n`, not a count: a resume after a hard death re-appends iteration.started
+    # with the same n, so counting the events would report one iteration more than the loop did.
     iterations = await session.scalar(
-        select(func.count())
-        .select_from(TaskEvent)
-        .where(TaskEvent.task_id == task_id, TaskEvent.type == events.ITERATION_STARTED)
+        select(func.max(TaskEvent.payload["n"].as_integer())).where(
+            TaskEvent.task_id == task_id, TaskEvent.type == events.ITERATION_STARTED
+        )
     )
     return await _finish(
         session,
