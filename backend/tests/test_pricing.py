@@ -74,10 +74,6 @@ def test_a_priced_response_model_is_billed_at_its_own_price() -> None:
 def test_an_unpriced_response_model_is_billed_at_the_requested_price(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Alembic's env.py calls logging.fileConfig when the DB session fixture runs earlier in the
-    # suite, which DISABLES every logger that already exists, this module's included. Re-enable
-    # it so the warning can be observed whatever ran before (same as test_tracing.py).
-    logging.getLogger("warden.providers.pricing").disabled = False
     with caplog.at_level(logging.WARNING, logger="warden.providers.pricing"):
         billed = billed_model("claude-opus-5-5-20261231", "claude-opus-5-5")
 
