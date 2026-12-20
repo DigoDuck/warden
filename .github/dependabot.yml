@@ -36,6 +36,9 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore(ci)"
+    # One group for everything, majors included, unlike uv and npm above: an action major is
+    # a runtime or input bump with a short changelog, and the PR is still reviewed before
+    # merge. The pinned SHA and the version comment move together in that single PR.
     groups:
       github-actions:
         patterns: ["*"]
@@ -50,6 +53,8 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore(docker)"
+    # Grouped like github-actions above, majors included: base image tags are pinned by hand
+    # to a major or minor line, so each PR is a small, reviewed tag change.
     groups:
       docker-images:
         patterns: ["*"]
