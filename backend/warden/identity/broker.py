@@ -201,10 +201,13 @@ async def get_credential(
 
 
 def _configured_secrets(settings: Settings) -> list[str]:
-    """Every secret value `redact()` should scrub. One entry today; grows by one line, not a
-    new mechanism, the day a second secret (e.g. a second provider's token) is configured.
+    """Every secret value `redact()` should scrub. Grows by one line, not a new mechanism,
+    each time another secret (a provider key, a token) is configured.
     """
-    return [settings.github_token.get_secret_value()]
+    return [
+        settings.github_token.get_secret_value(),
+        settings.anthropic_api_key.get_secret_value(),
+    ]
 
 
 def redact(text: str, *, settings: Settings | None = None) -> str:

@@ -2,7 +2,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,7 +28,9 @@ class Settings(BaseSettings):
     warden_model: str = "claude-opus-5-5"
     # Global spend cap over a rolling 24 hours (see core/spend.py). 0 is a kill switch: claim
     # nothing at all. Read once per process, so changing it means restarting api and worker.
-    warden_daily_spend_cap_usd: Decimal = Decimal("2.00")
+    # ge=0 refuses a negative cap (it would never be reached); allow_inf_nan=False refuses
+    # NaN and Infinity, against which `spent >= cap` is always false, i.e. no cap at all.
+    warden_daily_spend_cap_usd: Decimal = Field(default=Decimal("2.00"), ge=0, allow_inf_nan=False)
 
     # Environment variables win over the .env file; Compose passes this one to the worker as an
     # environment variable. SecretStr so that a stray print or log line shows "**********".
