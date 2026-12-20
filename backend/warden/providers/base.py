@@ -12,7 +12,7 @@ contract. The router (week 8) picks a provider per task, never per iteration.
 """
 
 from collections.abc import Sequence
-from typing import Any, Literal, Protocol
+from typing import Any, Final, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -121,6 +121,44 @@ class Completion(BaseModel):
     # Used only to price a response whose own name has no price (ADR-035). `None` for a
     # Completion built by hand: pricing then behaves as before.
     requested_model: str | None = None
+
+
+# Provider error text is untrusted (it can echo request content) and lands in a row, an event and
+# an audit entry, so it is cut here, once, where the error is built.
+MAX_PROVIDER_ERROR_DETAIL_CHARS: Final = 300
+
+
+class ProviderError(Exception):
+    """A model call that produced no usable Completion, after whatever retries the provider's own
+    client made (ADR-035). Raised only by providers/; core/ catches this and never an SDK type."""
+
+    def __init__(
+        self,
+        *,
+        provider: str,
+        model: str,
+        error_type: str,
+        detail: str,
+        status_code: int | None = None,
+        usage: Usage | None = None,
+        response_model: str | None = None,
+    ) -> None:
+        self.provider = provider
+        # The requested model. `response_model` is what answered, when anything did.
+        self.model = model
+        self.error_type = error_type
+        self.detail = detail[:MAX_PROVIDER_ERROR_DETAIL_CHARS]
+        self.status_code = status_code
+        # Set only when a response arrived: that call was billed even though it was unusable.
+        self.usage = usage
+        self.response_model = response_model
+        super().__init__(str(self))
+
+    def __str__(self) -> str:
+        head = (
+            self.error_type if self.status_code is None else f"{self.error_type} {self.status_code}"
+        )
+        return f"{head}: {self.detail}"
 
 
 class ModelProvider(Protocol):

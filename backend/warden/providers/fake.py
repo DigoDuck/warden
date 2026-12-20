@@ -38,6 +38,14 @@ class ScriptExhausted(RuntimeError):
     """
 
 
+class ScriptedError(BaseModel):
+    """A scripted provider failure: the step raises a ProviderError instead of answering."""
+
+    type: str = Field(min_length=1)  # the error_type the ProviderError carries
+    status_code: int | None = None
+    message: str = "scripted provider error"
+
+
 class ScriptStep(BaseModel):
     """One model turn. Either it calls tools, or it speaks and stops."""
 

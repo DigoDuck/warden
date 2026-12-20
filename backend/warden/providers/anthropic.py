@@ -36,6 +36,10 @@ DEFAULT_MODEL = "claude-opus-5-5"
 # coder, the planner and the reviewer shallower. `high` is the documented minimum for
 # intelligence-sensitive work; routing (week 8) is where a cheaper effort per call would live.
 DEFAULT_EFFORT: Final = "high"
+# The SDK's own retries (three attempts in total) are the only retries a model call gets: the
+# control plane never retries (ADR-035). Pinned here, and passed by the factory, so that premise
+# does not rest on an SDK default a version bump could change.
+ANTHROPIC_MAX_RETRIES: Final = 2
 
 
 def to_anthropic_messages(messages: Sequence[Message]) -> list[MessageParam]:
