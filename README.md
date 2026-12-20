@@ -58,7 +58,8 @@ o provider (e o modelo, quando é o real) e o teto na partida, e uma linha quand
 sai do estado de teto. Se o worker sair com um traceback durante uma execução real, não o reinicie
 sem ler o log: um erro do provider derruba o processo, e reiniciar repete a chamada paga. Com
 `GITHUB_TOKEN` e `GITHUB_REPO` no `.env`, o worker também recebe esses valores, e uma tarefa
-concluída pela UI para em aprovação humana antes de abrir o PR. Detalhes e limites do teto na
+concluída pela UI que alterou arquivos para em aprovação humana antes de abrir o PR (sem
+alterações, termina na hora). Detalhes e limites do teto na
 [ADR-034](docs/adr/ADR-034-provider-selection-and-spend-cap.md). Nunca rode `docker compose
 config` sem `--quiet`: ele imprime os valores interpolados, a chave inclusive.
 

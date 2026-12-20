@@ -120,3 +120,7 @@ def test_the_worker_has_no_restart_policy(services: dict[str, dict[str, object]]
     # repeats the failed (possibly paid, possibly unrecorded) call. A restart policy would turn
     # that into an unbounded loop the spend cap cannot see (ADR-034).
     assert "restart" not in services["worker"]
+    # `deploy.restart_policy` is the other spelling of the same thing: not asserted to be honoured
+    # by `docker compose up`, only forbidden so a future change cannot slip it in.
+    deploy = services["worker"].get("deploy")
+    assert not (isinstance(deploy, dict) and "restart_policy" in deploy)

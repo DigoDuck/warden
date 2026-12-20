@@ -201,7 +201,8 @@ repositório (este `.dockerignore`), e a imagem do sandbox com contexto em `sand
 que só tem o Dockerfile e nenhum `.env`. Nunca rode `docker compose config` sem `--quiet`: ele
 imprime os valores interpolados, chave inclusive. O worker recebe `WARDEN_PROVIDER`,
 `WARDEN_MODEL`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `GITHUB_REPO` e `GITHUB_API_URL`; a âncora
-`&backend-env`, compartilhada, recebe só `WARDEN_DAILY_SPEND_CAP_USD` (mais `PYTHONUNBUFFERED`),
+`&backend-env`, compartilhada, recebe, dos valores desta trilha, só o teto
+`WARDEN_DAILY_SPEND_CAP_USD` (e `PYTHONUNBUFFERED`),
 para `api` e `worker` concordarem num teto e a `api` nunca guardar segredo de modelo ou do GitHub.
 Todo default interpolado é igual ao default do `Settings` (`fake`, `claude-opus-5-5`, `2.00`),
 porque o Compose transforma `${VAR:-}` em string vazia e o pydantic lê um `WARDEN_PROVIDER` vazio
@@ -273,7 +274,9 @@ esquecer de medir. Linhas históricas ficam `NULL`.
   com traceback e código não zero (o `finally` de `run_once` ainda destrói o sandbox), e a tarefa
   continua `RUNNING`. Quando o lease expira, o próximo worker a reivindica pelo `_CLAIM` e a
   retomada refaz a chamada que falhou: o planner de novo, se `plan.recorded` não chegou a ser
-  commitado, ou o turno do agente de novo, porque nada dele foi commitado antes da chamada. Isso é
+  commitado, o turno do agente de novo (o `iteration.started` já está commitado, mas o
+  `model.called` e a linha de `model_calls` não, então o replay mantém a mesma iteração), ou o
+  reviewer de novo, se não há `verify.verdict`. Isso é
   comportamento do loop anterior a esta trilha, que só ficou alcançável agora, porque o
   `FakeProvider` nunca levanta. Consequência: um único erro transitório da API para a fila inteira
   até uma pessoa reiniciar o worker.
@@ -291,7 +294,9 @@ esquecer de medir. Linhas históricas ficam `NULL`.
      chamada ter sido paga, antes de qualquer linha ser criada. Pelo mecanismo acima, a exceção
      derruba o worker, e **cada início de worker repete a chamada paga e não registrada, até
      alguém intervir**: o limite correto é uma chamada por início de worker, não uma por tarefa, e
-     a tarefa nunca termina. A D3 fecha o caso do modelo configurado; o do modelo da resposta fica
+     a tarefa não termina (sem orçamento de `max_seconds`: com um, o turno do agente repetido acaba
+     em `TIMED_OUT` em `_check_stoppable`, antes da chamada; o planner não tem essa checagem antes
+     dele). A D3 fecha o caso do modelo configurado; o do modelo da resposta fica
      aberto. Não foi verificado qual `model` a API devolve na resposta para o modelo configurado
      (descobrir custa uma chamada); se for o mesmo nome configurado, o caso não ocorre.
   2. A linha de `model_calls` de **qualquer** chamada (agente, planner ou reviewer) é gravada
@@ -322,13 +327,17 @@ esquecer de medir. Linhas históricas ficam `NULL`.
     partir do primeiro `started_at` e só desconta o tempo de espera por aprovação
     (`paused_seconds`). Uma tarefa retomada (re-enfileirada por uma aprovação, ou com lease
     expirado) que o teto segura continua acumulando tempo de relógio; se tiver orçamento de
-    `max_seconds`, pode terminar `TIMED_OUT` na primeira iteração depois de reivindicada. Nenhum
-    gasto acontece nesse caso.
+    `max_seconds`, pode terminar `TIMED_OUT` na primeira iteração depois de reivindicada. Em geral
+    nenhum gasto acontece nesse caso; a exceção é um lease que expirou durante o planejamento (sem
+    `plan.recorded`): a retomada chama o planner antes do primeiro `_check_stoppable`, uma chamada
+    paga e registrada, que o teto enxerga.
   - O Compose passa `GITHUB_TOKEN`, `GITHUB_REPO` e `GITHUB_API_URL` ao worker, o que antes não
     acontecia. Com token e repositório no `.env` da raiz, `build_publish_registry` devolve o
     registro de publicação (ADR-028), e uma tarefa concluída pela UI entra na fase de publicação e
     para em `WAITING_APPROVAL` (regra `open-pr-needs-human` da policy) em vez de terminar na hora,
-    mesmo com o provider fake. Inferido da leitura do código e da policy, não executado.
+    mas só quando o diff verificado tem arquivos: sem alterações, `_publish` devolve `SUCCEEDED` de
+    imediato (`core/loop.py`), que é o caso do roteiro fake padrão do worker, que só lista e lê
+    arquivos. Inferido da leitura do código e da policy, não executado.
 - **Implantação.** Mudar o teto exige recriar `api` e `worker` (`docker compose up -d`; um
   `restart` não relê o `.env`). Provider e modelo só o worker lê. A migração `0010` precisa rodar
   antes dos processos novos: no Compose o serviço `migrate` roda primeiro, mas um `make worker`
