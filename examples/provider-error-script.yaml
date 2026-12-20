@@ -1,0 +1,8 @@
+# Zero-cost check of ADR-035: the coder's first turn fails like an overloaded API would. Used by
+# the Compose verification of the provider-errors track; the planner gets the FakeProvider's
+# default plan, so the failure lands on the agent call.
+script:
+  - error:
+      type: OverloadedError
+      status_code: 529
+      message: "scripted overload (examples/provider-error-script.yaml)"

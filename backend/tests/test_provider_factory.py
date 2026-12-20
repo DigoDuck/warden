@@ -58,8 +58,9 @@ class _RecordingClient:
 
     instances: list["_RecordingClient"] = []
 
-    def __init__(self, *, api_key: str) -> None:
+    def __init__(self, *, api_key: str, max_retries: int | None = None) -> None:
         self.api_key = api_key
+        self.max_retries = max_retries
         type(self).instances.append(self)
 
 

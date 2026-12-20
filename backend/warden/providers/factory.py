@@ -62,10 +62,14 @@ def build_provider_factory(
                 )
             from anthropic import AsyncAnthropic
 
-            from warden.providers.anthropic import AnthropicProvider
+            from warden.providers.anthropic import ANTHROPIC_MAX_RETRIES, AnthropicProvider
 
             # One instance for every task: it is stateless, and one client means one pool.
-            provider = AnthropicProvider(AsyncAnthropic(api_key=key), model=settings.warden_model)
+            # max_retries is explicit, not the SDK default: ADR-035 decision 2 ("the SDK already
+            # retried, so the control plane never does") rests on this number, and a version
+            # bump must not be able to change it silently.
+            client = AsyncAnthropic(api_key=key, max_retries=ANTHROPIC_MAX_RETRIES)
+            provider = AnthropicProvider(client, model=settings.warden_model)
             return lambda: provider
         case _:
             assert_never(settings.warden_provider)

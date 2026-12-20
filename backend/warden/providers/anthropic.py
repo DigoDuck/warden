@@ -7,7 +7,7 @@ without a network call and without an API key.
 from collections.abc import Sequence
 from typing import Final
 
-from anthropic import AsyncAnthropic, omit
+from anthropic import AnthropicError, AsyncAnthropic, omit
 from anthropic.types import (
     ContentBlockParam,
     MessageParam,
@@ -21,6 +21,7 @@ from warden.providers.base import (
     AssistantMessage,
     Completion,
     Message,
+    ProviderError,
     Refusal,
     ToolCall,
     ToolResultsMessage,
@@ -178,12 +179,46 @@ class AnthropicProvider:
         # the model occasionally write a tool call into visible text instead of a tool_use
         # block, which an agent loop cannot see.)
         requested = model or self._model
-        response = await self._client.messages.create(
-            model=requested,
-            max_tokens=max_tokens,
-            messages=to_anthropic_messages(messages),
-            tools=to_anthropic_tools(tools) if tools else omit,
-            system=system if system is not None else omit,
-            output_config={"effort": DEFAULT_EFFORT},
-        )
-        return from_anthropic_message(response, requested_model=requested)
+        #
+        # Error translation (ADR-035). Everything the SDK raises derives from AnthropicError, and
+        # it only raises after its own retries (ANTHROPIC_MAX_RETRIES) ran out or the status is
+        # not retryable, so a ProviderError means "this call is over", never "try again". core/
+        # catches the neutral type and never imports the SDK, so the OpenAI-compatible adapter
+        # can raise the same one. `detail` is the API's message, which is untrusted text and is
+        # bounded by ProviderError itself.
+        try:
+            response = await self._client.messages.create(
+                model=requested,
+                max_tokens=max_tokens,
+                messages=to_anthropic_messages(messages),
+                tools=to_anthropic_tools(tools) if tools else omit,
+                system=system if system is not None else omit,
+                output_config={"effort": DEFAULT_EFFORT},
+            )
+        except AnthropicError as exc:
+            raise ProviderError(
+                provider=PROVIDER_NAME,
+                model=requested,
+                error_type=type(exc).__name__,
+                status_code=getattr(exc, "status_code", None),
+                detail=getattr(exc, "message", None) or str(exc),
+            ) from exc
+        try:
+            return from_anthropic_message(response, requested_model=requested)
+        except ValueError as exc:
+            # A response did arrive, so the API billed it, but it cannot be mapped (a missing or
+            # new stop_reason; pydantic's ValidationError is a ValueError). The usage and the
+            # echoed model travel with the error so the failed call still costs what it cost.
+            raise ProviderError(
+                provider=PROVIDER_NAME,
+                model=requested,
+                error_type=type(exc).__name__,
+                detail=str(exc),
+                usage=Usage(
+                    input_tokens=response.usage.input_tokens,
+                    output_tokens=response.usage.output_tokens,
+                    cache_creation_input_tokens=response.usage.cache_creation_input_tokens or 0,
+                    cache_read_input_tokens=response.usage.cache_read_input_tokens or 0,
+                ),
+                response_model=response.model,
+            ) from exc
