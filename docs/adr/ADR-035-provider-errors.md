@@ -18,10 +18,10 @@ tinha handler; `Worker.run_once` só capturava `queue.LeaseLost` em volta da exe
 `KeyboardInterrupt`. Qualquer outra exceção terminava o processo.
 
 A tarefa continuava reivindicável: o `_checkpoint` já tinha commitado `iteration.started` antes da
-chamada; `queue.py` reclama linhas `RUNNING` ou `VERIFYING` cujo lease expirou
+chamada; `queue.py` reivindica linhas `RUNNING` ou `VERIFYING` cujo lease expirou
 (`DEFAULT_LEASE_SECONDS = 60`); e `core/replay.py` mantém a mesma iteração quando nenhum
-`model.called` segue o `iteration.started`, então a retomada fazia a mesma chamada de novo. Com
-mais de um worker o limite era pior do que a ADR-034 escreveu: cada worker vivo reclamaria o lease
+`model.called` segue o `iteration.started`, então a retomada fazia a mesma chamada de novo. Com mais
+de um worker o limite era pior do que a ADR-034 escreveu: cada worker vivo reivindicaria o lease
 vencido, repetiria a chamada paga e morreria, um depois do outro.
 
 **Três caminhos de chamada paga e não registrada**, todos depois de o provider cobrar e antes de
@@ -45,8 +45,8 @@ Linux só se checou o mecanismo do pipe descrito abaixo.
 **Uma armadilha achada no caminho**, que parecia um worker zumbi: um teste que dá `stdout=PIPE` ao
 worker e nunca lê o pipe faz o processo bloquear para sempre enquanto imprime o traceback final,
 porque um pipe do Windows guarda 4096 bytes e o traceback encadeado tem cerca de 4,6 KB (um pipe do
-Linux guarda 65536). No Compose o driver de log lê a saída sem parar. O teste desta trilha grava a
-saída do worker em arquivo.
+Linux guarda 65536). No Compose o driver de log lê a saída sem parar (comportamento documentado do
+Docker, não observado aqui). O teste desta trilha grava a saída do worker em arquivo.
 
 **As decisões do dono, de 2026-12-20, que esta ADR implementa:**
 
@@ -67,6 +67,13 @@ do seu próprio SDK (`raise ProviderError(...) from exc`, que mantém a exceçã
 `__cause__`) e `core/` captura só `ProviderError`, sem importar `anthropic`. A ADR-016 mantém o
 específico de provider atrás de `providers/`, e o adapter OpenAI-compatível (trilha 2.1) levantará
 o mesmo tipo sem o loop mudar.
+
+**Rejeitado:** capturar `anthropic.APIError` em `core/loop.py` (acopla o core a um SDK, e o
+`FakeProvider` e o adapter futuro precisariam de cláusulas próprias); capturar `Exception` em volta
+de `generate` (um bug do próprio loop, como um `KeyError` montando as mensagens, viraria um motivo
+que culpa o fornecedor).
+
+**Custo se estiver errado:** um tipo do SDK fora da base traduzida cai na D6, com o motivo interno.
 
 ### D2. Quais exceções contam como erro do provider, e as tentativas do SDK
 
@@ -97,9 +104,16 @@ API:
   a API mande.
 - O `ValidationError` do pydantic é subclasse de `ValueError`.
 
-**Não verificado:** se o SDK troca o timeout de 600 s por outro, em chamadas sem streaming, a
-partir de `max_tokens` (não rastreei); e se a API cobra uma requisição que terminou em timeout ou
-em 5xx.
+O timeout de chamadas sem streaming, **lido no código-fonte instalado**
+(`_base_client.py::_calculate_nonstreaming_timeout`, chamada de `messages.create` quando o cliente
+tem o timeout default, o caso da nossa fábrica): ele nunca devolve um valor diferente de 600 s.
+Com `max_tokens=16000`, o único valor que `AnthropicProvider.generate` usa, o tempo esperado
+(3600 s vezes `max_tokens` sobre 128000) é 450 s, abaixo de 600, e o timeout fica em 600 s com
+`connect=5.0`. Acima de cerca de 21 333 tokens o SDK levanta `ValueError` antes de qualquer
+pedido. Isso não é `AnthropicError`, então escaparia de `generate` sem custo e cairia na guarda da
+D6; hoje nenhum chamador pede isso.
+
+**Não verificado:** se a API cobra uma requisição que terminou em timeout ou em 5xx.
 
 **Rejeitado:** um conjunto menor (só `APIStatusError` e `APIConnectionError`) deixaria
 `APIResponseValidationError` e as demais para a guarda genérica, com um motivo pior;
@@ -123,9 +137,9 @@ re-fila, sem retry, sem cair para "sem plano".
   esconderia um 400 determinístico no pedido do planner). Uma regra só é mais fácil de defender e de
   testar. **Esta foi uma decisão do coordenador, sobre a recomendação do plano** (o dono aprovou a
   abordagem e a regra de `FAILED` na hora, foi avisado dos três vereditos e pode revê-los).
-- **Rejeitado:** gravar `plan.recorded` com `malformed_reason: "provider error"` e continuar (esconde
-  erro determinístico no pedido do planner e quebra o "uma regra"); re-fila com contador (exige
-  coluna e migração, e é um retry do control plane, que a decisão 2 proíbe).
+- **Rejeitado:** gravar `plan.recorded` com `malformed_reason: "provider error"` e continuar
+  (esconde erro determinístico no pedido do planner e quebra o "uma regra"); re-fila com contador
+  (exige coluna e migração, e é um retry do control plane, que a decisão 2 proíbe).
 - **Custo se estiver errado (planner):** uma falha transitória do planner derruba uma tarefa que o
   coder poderia ter terminado. O usuário reenvia; nada é pago duas vezes.
 
@@ -161,6 +175,9 @@ falha no trace, e não carrega custo); uma coluna `model_calls.failure_kind` (mi
 que `error` já guarda); nenhuma linha para a chamada que falhou (perderia a latência e os tokens do
 caso de mapeamento).
 
+**Custo se estiver errado:** mais um tipo de evento para desenhar direito na Fase 1.5, que já está
+agendada.
+
 ### D5. O texto do motivo, seu prefixo e seu limite
 
 - Erro do provider: `provider error in the <purpose> call: <ErrorType> <status>: <detail>` (sem o
@@ -173,8 +190,10 @@ caso de mapeamento).
   porque `audit.append` não redige seus `details`, e o motivo cai ali como está. O texto de erro do
   provider é não confiável (pode ecoar conteúdo do pedido).
 - Os prefixos são exportados por `core/loop.py` (`PROVIDER_ERROR_REASON_PREFIX`,
-  `INTERNAL_ERROR_REASON_PREFIX`) para quem os consome, como `evals/coding.py`, que já casava o
-  motivo `reached max_iterations`. Um teste fixa o formato.
+  `INTERNAL_ERROR_REASON_PREFIX`) para quem os consome (`evals/coding.py`), como
+  `evals/coding_checks.py` já casava `reached max_iterations`. Um teste fixa o formato.
+- **Custo se estiver errado:** mudar o formato do texto depois quebra o casamento dos evals, e por
+  isso o teste.
 
 ### D6. Uma guarda de último recurso no worker, com regra de re-raise
 
@@ -262,8 +281,8 @@ Uma função só, usada por `events.add_model_call` (nos três pontos de chamada
   qualquer exceção em caso falho.
 - `warden.demo`: sem mudança. Chama `run_task` direto, então um erro do provider agora imprime
   `status FAILED` e o motivo e sai com 1, em vez de um traceback.
-- `metrics/summary.py`: sem mudança. `by_status` já conta `FAILED`, e a linha que falhou soma o custo
-  real (0 se a resposta não chegou).
+- `metrics/summary.py`: sem mudança. `by_status` já conta `FAILED`, e a linha que falhou soma o
+  custo real (0 se a resposta não chegou).
 - **UI: sem mudança nesta trilha** (D4: `model.failed` aparece pelo ramo JSON da linha do tempo).
   **Decisão do coordenador, sobre a recomendação do plano**, que o dono pode rever; renderizar o
   evento direito já está agendado para a Fase 1.5.
@@ -292,9 +311,9 @@ Cada alternativa rejeitada está na decisão a que pertence: capturar `anthropic
 reusar `_RunStopped`, uma coluna `failure_kind` ou nenhuma linha (D4); guardar só erros de provider,
 guardar sem fechar a tarefa ou commitar as linhas pendentes (D6); fallback em três cópias, nome
 pedido em `model`, linha mais cara ou uma coluna `priced_as` (D7); uma classe de provider à mão ou
-monkeypatch (D9). Fora do escopo desta trilha, e continuando proibidos: uma política de `restart:`
-para o worker, qualquer retry, backoff ou re-fila pelo control plane, um segundo provider ou um
-`ResilientProvider` (Fase 2, trilha 2.2).
+monkeypatch (D9). Proibidos: a política de `restart:` do worker e qualquer retry,
+backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter OpenAI-compatível
+(trilha 2.1) e o `ResilientProvider` (trilha 2.2).
 
 ## Consequências
 
@@ -313,9 +332,9 @@ para o worker, qualquer retry, backoff ou re-fila pelo control plane, um segundo
   3. O resíduo 2 da ADR-034 (a linha de `model_calls` gravada, ainda não commitada) continua como
      está, e a guarda agora faz rollback dessa linha em vez de o processo morrer com ela.
   4. Uma chamada que trava é limitada só pelo timeout do SDK vezes três tentativas, cerca de 30
-     minutos (inferido dos números lidos na D2; o timeout pode mudar com `max_tokens`, não
-     verificado). O lease se mantém vivo pelo heartbeat, e um cancelamento só faz efeito depois que
-     a chamada volta.
+     minutos (3 x 600 s, mais um backoff de segundos; os números da D2, lidos no SDK, e o timeout
+     fica em 600 s com o único `max_tokens` usado). O lease se mantém vivo pelo heartbeat, e um
+     cancelamento só faz efeito depois que a chamada volta.
   5. A política de `restart:` continua proibida (abaixo).
 - **Limites conhecidos da guarda:**
   1. Ela não olha um cancelamento pendente. Se um cancelamento do usuário mata o sandbox e uma
@@ -329,16 +348,21 @@ para o worker, qualquer retry, backoff ou re-fila pelo control plane, um segundo
      `QUEUED` depois de uma aprovação), ou a linha sumiu.
   4. A regra de re-raise é testada no nível da função (um banco fora do ar faz o fechamento
      levantar), não matando um processo de worker.
+- **O que continua fora da guarda.** A guarda cobre a chamada de `run_claimed_task` e nada em volta
+  dela. Ainda podem derrubar o processo: um erro não transitório no claim, `Sandbox.create` depois
+  do claim, o `session.get` e o `merge_budget` que precedem a execução, o `session.commit()` depois
+  do resultado, o `finally` de `run_once` (`sandbox.destroy`, `discard_workspace_volume`) e a
+  varredura do janitor em `run_forever`. Nenhum deles roda depois de uma chamada paga e não
+  registrada (as chamadas pagas acontecem dentro de `run_claimed_task`), então nenhum repete uma
+  chamada paga. Lido em `core/worker.py::run_once` e `run_forever`, não executado.
 - **A política de `restart:` do worker continua proibida**, e o teste em `tests/test_compose.py`
-  continua. O motivo que resta: o worker ainda pode morrer quando não consegue registrar uma falha
-  (banco fora do ar, ou um bug no próprio `_finish`). Uma política de restart o religaria, ele
-  reivindicaria a tarefa depois do lease e repetiria a chamada paga, que é o laço que esta ADR
-  tirou do caminho comum. Se o worker sair com traceback, leia o log antes de reiniciar.
+  continua. O motivo que resta: uma exceção que escapa do loop ainda pode derrubar o worker quando
+  ele não consegue registrar a falha (banco fora do ar, ou um bug no próprio `_finish`). Uma
+  política de restart o religaria, ele reivindicaria a tarefa depois do lease e repetiria a chamada
+  paga, que é o laço que esta ADR tirou do caminho comum. Se o worker sair com traceback, leia o log
+  antes de reiniciar.
 - **O que a trilha 0.3 (logs estruturados, ADR-036) herda.** O `traceback.print_exc()` da guarda é o
   ponto onde ela põe a linha `task.crashed`, e a guarda passa para o `Worker._run_claimed` dela sem
   mudar. O logger `warden.providers.pricing` e os novos ramos de `except` entram no inventário dela.
   A frase "crash semantics unchanged" do plano dela deixou de ser verdade: uma exceção que escapa do
-  loop só mata o worker quando a tarefa não pôde ser registrada.
-- **Reportado, não corrigido aqui.** A contagem de iterações que a guarda grava na tarefa tem uma
-  correção agendada para a rodada de revisão que segue esta trilha. Esta ADR não descreve esse
-  cálculo de propósito.
+  loop só mata o worker quando a tarefa não pôde ser registrada (o que escapa da guarda: abaixo).

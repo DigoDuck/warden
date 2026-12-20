@@ -265,17 +265,18 @@ esquecer de medir. Linhas históricas ficam `NULL`.
   `PROVIDER=fake`. Um worker pago mal configurado não chega a reivindicar nada: sai com `Exited
   (1)` e a mensagem no log.
 - O teto é uma **segunda camada**. A primeira, a externa, é o limite de gasto do próprio provedor.
-- **Um erro do provider derruba o processo do worker, e a fila para.** Superado pela ADR-035: um
+- **(Superado) Um erro do provider derrubava o processo do worker.** Superado pela ADR-035: um
   erro do provider que sobrevive às tentativas do SDK termina a tarefa `FAILED`, com o motivo na
   linha do tempo, e o worker continua reivindicando. Qualquer outra exceção que escape do loop
   também fecha a tarefa como `FAILED`, quando o worker consegue registrá-la. Os fatos do SDK que
   aqui não tinham sido verificados (o padrão de tentativas, por exemplo) estão na ADR-035.
 - **Por isso o serviço `worker` não tem política de `restart:` no Compose** (hoje não tem, e um
-  teste em `tests/test_compose.py` impede que apareça sem alguém decidir). Depois da ADR-035 o
-  worker só morre quando não consegue registrar uma falha (banco fora do ar, ou um bug no próprio
-  `_finish`). Uma política de restart o religaria, ele reivindicaria a tarefa depois do lease e
-  repetiria a chamada paga, um laço que o teto não enxerga. Se o worker sair com traceback durante
-  uma execução real, leia o log antes de reiniciar.
+  teste em `tests/test_compose.py` impede que apareça sem alguém decidir). Depois da ADR-035,
+  uma exceção que escapa do loop só derruba o worker quando ele não consegue registrar a falha
+  (banco fora do ar, ou um bug no próprio `_finish`); é esse o caso em que uma política de restart
+  o religaria, ele reivindicaria a tarefa depois do lease e repetiria a chamada paga, um laço que o
+  teto não enxerga. Se o worker sair com traceback durante uma execução real, leia o log antes de
+  reiniciar.
 - **Maneiras de o teto contar a menos** (registradas aqui para quem for operar o sistema):
   1. Uma resposta que nomeia um modelo sem preço é cobrada pelo preço do modelo pedido (ADR-035,
      `providers/pricing.py::billed_model`), com um WARNING no log, e a linha de `model_calls` guarda
