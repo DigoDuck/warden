@@ -156,3 +156,25 @@ async def test_a_call_answered_under_an_unpriced_name_is_recorded_at_the_request
     assert len(rows) == 1
     assert rows[0].model == "claude-opus-5-5-20261231"
     assert rows[0].cost_usd == Decimal("0.024000")
+
+
+async def test_a_call_answered_under_an_overlong_name_keeps_its_row(
+    session: AsyncSession,
+) -> None:
+    # The echoed name is untrusted. model_calls.model is String(128): a longer one used to make
+    # the flush raise, and the row of a call that was paid for was lost.
+    task = await _a_task(session)
+    completion = Completion(
+        provider="anthropic",
+        model="m" * 300,
+        requested_model="claude-opus-5-5",
+        stop_reason="end_turn",
+        usage=Usage(input_tokens=1000, output_tokens=1000),
+    )
+    await events.add_model_call(session, task.id, completion, latency_ms=5)
+    await session.commit()
+
+    rows = (await session.scalars(select(ModelCall).where(ModelCall.task_id == task.id))).all()
+    assert len(rows) == 1
+    assert len(rows[0].model) == 128
+    assert rows[0].cost_usd == Decimal("0.024000")

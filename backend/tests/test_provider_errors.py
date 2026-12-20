@@ -96,3 +96,16 @@ async def test_the_detail_is_bounded() -> None:
 
     assert len(excinfo.value.detail) == 300
     assert len(str(excinfo.value)) < 400
+
+
+def test_an_overlong_response_model_is_cut_to_the_column_width() -> None:
+    error = ProviderError(
+        provider="anthropic",
+        model="x",
+        error_type="ValueError",
+        detail="d",
+        response_model="m" * 300,
+    )
+
+    assert error.response_model is not None
+    assert len(error.response_model) == 128

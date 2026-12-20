@@ -129,8 +129,8 @@ async def test_fail_after_internal_error_closes_a_running_task_with_what_it_spen
     task_id = await _enqueue(session, await _new_user(session), "guard probe")
     claimed = await queue.claim(session, "worker-a")
     assert claimed is not None and claimed.id == task_id
-    await events.append_event(session, task_id, events.ITERATION_STARTED, {"iteration": 1})
-    await events.append_event(session, task_id, events.ITERATION_STARTED, {"iteration": 2})
+    await events.append_event(session, task_id, events.ITERATION_STARTED, {"n": 1})
+    await events.append_event(session, task_id, events.ITERATION_STARTED, {"n": 2})
     for cost in ("0.010000", "0.002500"):
         session.add(
             ModelCall(
@@ -159,6 +159,27 @@ async def test_fail_after_internal_error_closes_a_running_task_with_what_it_spen
     assert finished[0].payload["iterations"] == 2
     assert finished[0].payload["reason"] == REASON
     assert await _audit_finished(session_factory, task_id) == 1
+
+
+async def test_fail_after_internal_error_reports_the_last_iteration_after_a_resume(
+    session: AsyncSession, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    # A resume after a hard death re-appends iteration.started with the same n, so counting the
+    # events says 3 where the loop itself had reached iteration 2.
+    task_id = await _enqueue(session, await _new_user(session), "guard probe")
+    claimed = await queue.claim(session, "worker-a")
+    assert claimed is not None
+    for n in (1, 2, 2):
+        await events.append_event(session, task_id, events.ITERATION_STARTED, {"n": n})
+    await session.commit()
+
+    async with session_factory() as fresh:
+        result = await fail_after_internal_error(fresh, task_id, "worker-a", reason=REASON)
+
+    assert result is not None
+    finished = await _finished_events(session_factory, task_id)
+    assert len(finished) == 1
+    assert finished[0].payload["iterations"] == 2
 
 
 async def test_fail_after_internal_error_leaves_a_finished_task_alone(
