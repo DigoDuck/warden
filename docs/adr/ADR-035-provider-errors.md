@@ -110,7 +110,9 @@ tem o timeout default, o caso da nossa fábrica): ele nunca devolve um valor dif
 Com `max_tokens=16000`, o único valor que `AnthropicProvider.generate` usa, o tempo esperado
 (3600 s vezes `max_tokens` sobre 128000) é 450 s, abaixo de 600, e o timeout fica em 600 s com
 `connect=5.0`. Acima de cerca de 21 333 tokens o SDK levanta `ValueError` antes de qualquer
-pedido. Isso não é `AnthropicError`, então escaparia de `generate` sem custo e cairia na guarda da
+pedido (e também acima do limite de um modelo em `MODEL_NONSTREAMING_TOKENS`, os ids do Opus 4 e
+4.1, com limite 8192, que os 16000 já ultrapassam; nenhum deles está em `PRICES`). Isso não é
+`AnthropicError`, então escaparia de `generate` sem custo e cairia na guarda da
 D6; hoje nenhum chamador pede isso.
 
 **Não verificado:** se a API cobra uma requisição que terminou em timeout ou em 5xx.
@@ -201,8 +203,9 @@ agendada.
 execução. Ele imprime o traceback no stderr, faz rollback da sessão da execução e fecha a tarefa
 numa sessão nova (`Worker._fail_after_crash`, que chama `loop.fail_after_internal_error`), pelo
 mesmo `_finish` e com a mesma cerca de lease, com o motivo interno da D5, com o que a tarefa
-gastou e com as iterações que ela tinha começado. Depois disso `run_once` devolve esse resultado e o
-worker segue reivindicando.
+gastou e com o número da última iteração que ela começou (o maior `n` dos eventos
+`iteration.started`). Depois disso `run_once` devolve esse resultado e o worker segue
+reivindicando.
 
 **A regra de re-raise:** o worker só sobrevive a uma exceção se registrou a tarefa como terminal.
 Se fechar a tarefa levantar qualquer coisa que não seja `LeaseLost`, a exceção sobe e o worker
@@ -230,7 +233,9 @@ commitar as linhas pendentes da execução antes de falhar (é o resíduo 2 da A
 escopo; a guarda faz rollback delas).
 
 **Custo se estiver errado:** um erro transitório falha uma tarefa que uma retomada talvez
-terminasse. É visível, reenviar é grátis e nada é pago duas vezes.
+terminasse. É visível, reenviar é grátis e nada é pago duas vezes. E um erro determinístico falha
+toda tarefa que o worker pegar, uma chamada paga por tarefa quando ele dispara depois da chamada
+(risco residual 6).
 
 ### D7. Uma resposta com modelo sem preço é cobrada pelo preço do modelo pedido
 
@@ -244,7 +249,9 @@ Uma função só, usada por `events.add_model_call` (nos três pontos de chamada
   `Completion` montada à mão num teste antigo) mantém o comportamento de antes.
 - **O que fica gravado:** `model_calls.model` guarda o nome que a API devolveu (o registro de quem
   respondeu, semântica inalterada); `cost_usd` usa o preço do modelo cobrado. Um `SELECT DISTINCT
-  model FROM model_calls` mostra o nome devolvido ao lado dos que têm preço.
+  model FROM model_calls` mostra o nome devolvido ao lado dos que têm preço. O nome devolvido é
+  cortado em 128 caracteres, a largura da coluna: é texto não confiável, e um nome maior faria a
+  linha de uma chamada paga falhar ao gravar.
 - **Visibilidade:** cada fallback registra um WARNING no logger `warden.providers.pricing` ("model
   %r has no price; billed at the price of the requested model %r"). Sem logging configurado, o
   handler de último recurso do Python escreve no stderr, então `docker compose logs worker` o
@@ -311,7 +318,7 @@ Cada alternativa rejeitada está na decisão a que pertence: capturar `anthropic
 reusar `_RunStopped`, uma coluna `failure_kind` ou nenhuma linha (D4); guardar só erros de provider,
 guardar sem fechar a tarefa ou commitar as linhas pendentes (D6); fallback em três cópias, nome
 pedido em `model`, linha mais cara ou uma coluna `priced_as` (D7); uma classe de provider à mão ou
-monkeypatch (D9). Proibidos: a política de `restart:` do worker e qualquer retry,
+monkeypatch (D9). Proibidos nesta trilha: a política de `restart:` do worker e qualquer retry,
 backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter OpenAI-compatível
 (trilha 2.1) e o `ResilientProvider` (trilha 2.2).
 
@@ -323,7 +330,7 @@ backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter Ope
   que escape do loop passa pela guarda da D6 e também termina a tarefa `FAILED`, com o tipo no
   motivo e o traceback no log. Nada no control plane repete uma chamada que falhou. Isto supera o
   que a ADR-034 dizia sobre o worker cair.
-- **Os cinco riscos residuais:**
+- **Os seis riscos residuais:**
   1. Uma chamada cuja resposta nunca chegou (timeout, conexão derrubada) pode ainda ter sido cobrada
      pelo provider, e fica com uma linha de `cost_usd = 0`. **Não verificado** de nenhum dos dois
      jeitos. O SDK também pode ter pago uma tentativa que deu timeout antes do seu retry.
@@ -334,8 +341,25 @@ backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter Ope
   4. Uma chamada que trava é limitada só pelo timeout do SDK vezes três tentativas, cerca de 30
      minutos (3 x 600 s, mais um backoff de segundos; os números da D2, lidos no SDK, e o timeout
      fica em 600 s com o único `max_tokens` usado). O lease se mantém vivo pelo heartbeat, e um
-     cancelamento só faz efeito depois que a chamada volta.
+     cancelamento só faz efeito depois que a chamada volta. Se a chamada então falha (por exemplo um
+     `APITimeoutError`), a tarefa termina `FAILED` com o motivo do provider, não `CANCELLED`, embora
+     o cancelamento tenha sido pedido.
   5. A política de `restart:` continua proibida (abaixo).
+  6. Um erro determinístico que dispara depois de uma chamada paga agora se repete uma vez por
+     tarefa: a guarda fecha a tarefa `FAILED` e o worker pega a próxima, que paga a mesma chamada e
+     falha do mesmo jeito. Antes desta trilha o worker morria na primeira e a fila parava. Se o erro
+     cai entre o flush da linha de `model_calls` e o checkpoint seguinte (o resíduo 2 da ADR-034),
+     a guarda desfaz a linha e o teto de 24 h não vê essas chamadas: o limite é o tamanho da fila
+     (ou do dataset, em `make evals-coding`), não o teto. Se cai depois do checkpoint, cada linha
+     está gravada e o teto segura. Um erro determinístico antes de qualquer chamada falha a fila
+     inteira sem custo. O sinal para o operador é uma sequência de tarefas `FAILED` com o mesmo
+     `internal error: <tipo>`; parar o worker é a resposta.
+- **Uma indisponibilidade do provider esvazia a fila.** Enquanto o provider estiver fora do ar o
+  worker continua reivindicando, e cada tarefa da fila termina `FAILED` na sua primeira chamada de
+  modelo, depois das tentativas do próprio SDK. Nenhuma espera entre tarefas e nenhum circuit
+  breaker existem hoje: são da trilha 2.2 (`ResilientProvider`). Quem enviou as tarefas precisa
+  reenviá-las. É o preço da regra do dono (falhar na hora, sem retry do control plane), aceito
+  porque a alternativa sem contador poderia repetir chamadas pagas.
 - **Limites conhecidos da guarda:**
   1. Ela não olha um cancelamento pendente. Se um cancelamento do usuário mata o sandbox e uma
      chamada seguinte ao sandbox levanta algo que o loop não trata, a tarefa é gravada `FAILED` com
@@ -348,13 +372,16 @@ backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter Ope
      `QUEUED` depois de uma aprovação), ou a linha sumiu.
   4. A regra de re-raise é testada no nível da função (um banco fora do ar faz o fechamento
      levantar), não matando um processo de worker.
-- **O que continua fora da guarda.** A guarda cobre a chamada de `run_claimed_task` e nada em volta
-  dela. Ainda podem derrubar o processo: um erro não transitório no claim, `Sandbox.create` depois
-  do claim, o `session.get` e o `merge_budget` que precedem a execução, o `session.commit()` depois
+- **O que continua fora da guarda.** A guarda cobre a chamada de `run_claimed_task`, incluindo a
+  construção dos seus argumentos (`build_registry`, `Verifier`, `ProviderReviewer`,
+  `ProviderPlanner`, `build_publish_registry`), e nada mais. Ainda podem derrubar o processo: um
+  erro não transitório no claim, `Sandbox.create` depois do claim, o `session.get` e o
+  `merge_budget` que precedem a execução, `provider = self._provider_factory()` (relê o roteiro
+  YAML do `FakeProvider` a cada claim; pode levantar, sem chamada paga), o `session.commit()` depois
   do resultado, o `finally` de `run_once` (`sandbox.destroy`, `discard_workspace_volume`) e a
-  varredura do janitor em `run_forever`. Nenhum deles roda depois de uma chamada paga e não
-  registrada (as chamadas pagas acontecem dentro de `run_claimed_task`), então nenhum repete uma
-  chamada paga. Lido em `core/worker.py::run_once` e `run_forever`, não executado.
+  varredura do janitor em `run_forever`. Nenhum deles deixa reivindicável uma tarefa que esta
+  execução ainda possa repetir: quando rodam, a tarefa já é terminal, está parada, ou pertence a
+  outro worker. Lido em `core/worker.py::run_once` e `run_forever`, não executado.
 - **A política de `restart:` do worker continua proibida**, e o teste em `tests/test_compose.py`
   continua. O motivo que resta: uma exceção que escapa do loop ainda pode derrubar o worker quando
   ele não consegue registrar a falha (banco fora do ar, ou um bug no próprio `_finish`). Uma
@@ -365,4 +392,4 @@ backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter Ope
   ponto onde ela põe a linha `task.crashed`, e a guarda passa para o `Worker._run_claimed` dela sem
   mudar. O logger `warden.providers.pricing` e os novos ramos de `except` entram no inventário dela.
   A frase "crash semantics unchanged" do plano dela deixou de ser verdade: uma exceção que escapa do
-  loop só mata o worker quando a tarefa não pôde ser registrada (o que escapa da guarda: abaixo).
+  loop só mata o worker quando a tarefa não pôde ser registrada (o que escapa da guarda: acima).
