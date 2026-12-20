@@ -38,6 +38,7 @@ from warden.models import Task
 from warden.plan.planner import Planner, ProviderPlanner
 from warden.policy.engine import Policy, load_policy, never_readable
 from warden.providers.base import ModelProvider
+from warden.providers.factory import ProviderConfigError, build_provider_factory
 from warden.sandbox.docker import (
     Sandbox,
     SandboxProfile,
@@ -503,8 +504,9 @@ async def main() -> int:  # pragma: no cover - process entry point
     parser.add_argument(
         "--script",
         type=pathlib.Path,
-        default=DEMO_SCRIPT,
-        help="FakeProvider YAML script to replay instead of the demo one.",
+        default=None,
+        help="Replays a FakeProvider YAML script instead of the demo one; "
+        "only with WARDEN_PROVIDER=fake.",
     )
     # First needed by tests/test_durability.py: the default policy has no allow rule for a
     # long-running command, on purpose, and loosening it so a probe can run one would loosen
@@ -519,6 +521,23 @@ async def main() -> int:  # pragma: no cover - process entry point
     args = parser.parse_args()
 
     settings = get_settings()
+    # Provider checks come BEFORE load_keys, the tracing setup and the database: a paid worker
+    # with a bad configuration must exit non-zero having touched nothing. --script is refused
+    # with a real provider so a stray flag (or a test that passes it) can never start a worker
+    # that spends money while believing it replays a script.
+    if args.script is not None and settings.warden_provider != "fake":
+        raise SystemExit(
+            "--script replays a FakeProvider script and needs WARDEN_PROVIDER=fake "
+            f"(got {settings.warden_provider})"
+        )
+    try:
+        # resume_aware: every claim gets a fresh provider, and a resumed task (after an
+        # approval or a crash) must continue the script, not replay it from step 0.
+        provider_factory = build_provider_factory(
+            settings, fake_script=args.script or DEMO_SCRIPT, resume_aware=True
+        )
+    except ProviderConfigError as exc:
+        raise SystemExit(str(exc)) from None
     # Fails fast with `identity.jwt.load_keys`'s own "run make keys" message when no key has
     # been generated yet: a worker cannot run a single task without one to sign per-call
     # agent tokens with (ADR-025), so finding out at the first claim, mid-run, would be worse
@@ -530,13 +549,6 @@ async def main() -> int:  # pragma: no cover - process entry point
     engine = make_engine(settings.database_url)
     sessions = make_session_factory(engine)
 
-    def provider_factory() -> ModelProvider:
-        from warden.providers.fake import FakeProvider
-
-        # resume_aware: every claim gets a fresh provider, and a resumed task (after an
-        # approval or a crash) must continue the script, not replay it from step 0.
-        return FakeProvider.from_yaml(args.script, resume_aware=True)
-
     worker = Worker(sessions, provider_factory, load_policy(args.policy), WORKSPACE, keys)
 
     loop = asyncio.get_running_loop()
@@ -544,7 +556,12 @@ async def main() -> int:  # pragma: no cover - process entry point
         with contextlib.suppress(AttributeError, NotImplementedError):
             loop.add_signal_handler(getattr(signal, signame), worker.stop)
 
-    print(f"worker {worker.id} waiting for tasks")
+    provider_note = (
+        "fake"
+        if settings.warden_provider == "fake"
+        else f"{settings.warden_provider} model={settings.warden_model}"
+    )
+    print(f"worker {worker.id} waiting for tasks (provider={provider_note})")
     try:
         await worker.run_forever()
     except KeyboardInterrupt:

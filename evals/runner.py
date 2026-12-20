@@ -525,6 +525,11 @@ async def _run_crash(case: Case, ctx: Context) -> uuid.UUID:
         **os.environ,
         "DATABASE_URL": ctx.test_db_url,
         "JWT_PRIVATE_KEY_PATH": str(key_path),
+        # Same technique as isolate_github: the owner's .env may say WARDEN_PROVIDER=anthropic,
+        # and this subprocess worker must never become a paid one (plan D12). The cap is
+        # pinned high because the cap is not what this case is about.
+        "WARDEN_PROVIDER": "fake",
+        "WARDEN_DAILY_SPEND_CAP_USD": "1000000",
     }
 
     client = docker_sdk.from_env()

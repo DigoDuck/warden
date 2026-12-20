@@ -13,9 +13,9 @@ import time
 
 import pytest
 from cryptography.hazmat.primitives import serialization
-from warden.identity.jwt import KeyPair
 
 from tests import fake_secrets
+from warden.identity.jwt import KeyPair
 
 BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 DEMO_SCRIPT = BACKEND_DIR.parent / "examples" / "demo-script.yaml"
@@ -70,7 +70,9 @@ def _run_worker(
 def test_the_worker_refuses_to_start_with_anthropic_and_no_key(
     keys: KeyPair, tmp_path: pathlib.Path
 ) -> None:
-    code, out = _run_worker(keys, tmp_path, {"WARDEN_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": ""})
+    code, out = _run_worker(
+        keys, tmp_path, {"WARDEN_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": ""}
+    )
     assert code != 0
     assert "ANTHROPIC_API_KEY is not set" in out
     assert "waiting for tasks" not in out

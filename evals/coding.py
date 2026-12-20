@@ -43,7 +43,7 @@ from warden.metrics.summary import read_runs
 from warden.models import Evidence, Task, Verdict
 from warden.policy.engine import load_policy
 from warden.providers.base import ModelProvider
-from warden.providers.fake import FakeProvider
+from warden.providers.factory import ProviderConfigError, build_provider_factory
 from warden.sandbox.docker import (
     WORKSPACE as SANDBOX_WORKSPACE,
 )
@@ -390,28 +390,28 @@ def provider_factories(
     """How each item gets its model. The returned function gives None for "this item cannot
     run with this provider" (a fake item without a script). Raises SystemExit up front, before
     anything touches the database or the daemon, when the real provider has no key."""
+    settings = get_settings().model_copy(update={"warden_provider": kind})
     if kind == "fake":
 
         def fake(item: Item) -> Callable[[], ModelProvider] | None:
-            script = item.fake_script
-            if script is None:
+            if item.fake_script is None:
                 return None
-            return lambda: FakeProvider.from_yaml(script, resume_aware=True)
+            try:
+                return build_provider_factory(
+                    settings, fake_script=item.fake_script, resume_aware=True
+                )
+            except ProviderConfigError as exc:
+                raise SystemExit(str(exc)) from None
 
         return fake
 
-    from anthropic import AsyncAnthropic
-    from warden.providers.anthropic import AnthropicProvider
-
-    api_key = get_settings().anthropic_api_key.get_secret_value()
-    if not api_key:
-        # Same failure as demo.py, and the same rule: never fall back to something else.
-        raise SystemExit(
-            "ANTHROPIC_API_KEY is not set. Put it in the .env file at the repository root, "
-            "or run `make evals-coding PROVIDER=fake`, which needs no key and costs nothing."
-        )
-    provider = AnthropicProvider(AsyncAnthropic(api_key=api_key))
-    return lambda item: lambda: provider
+    try:
+        # Built once, before the database or the daemon is touched: a misconfigured real
+        # provider fails here, and one client serves every item.
+        factory = build_provider_factory(settings)
+    except ProviderConfigError as exc:
+        raise SystemExit(str(exc)) from None
+    return lambda item: factory
 
 
 def _git_sha() -> str:
@@ -519,9 +519,7 @@ async def _amain(args: argparse.Namespace) -> int:
 def _model_name(provider: str) -> str:
     if provider == "fake":
         return "fake-model"
-    from warden.providers.anthropic import DEFAULT_MODEL
-
-    return DEFAULT_MODEL
+    return get_settings().warden_model
 
 
 def main() -> int:

@@ -60,7 +60,8 @@ demo-fake: sandbox-image
 demo: sandbox-image
 	$(UV) python -m warden.demo --provider anthropic
 
-# Claims queued tasks and runs them until stopped. Several may run at once.
+# Claims queued tasks and runs them until stopped. Several may run at once. The provider comes
+# from WARDEN_PROVIDER (default fake); with anthropic it refuses to start without a key.
 worker: sandbox-image
 	$(UV) python -m warden.core.worker
 
