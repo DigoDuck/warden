@@ -73,8 +73,8 @@ sobrescreve. Sem registro, sem mecanismo de plugin.
 chave está vazia, (b) o `warden_model` não tem preço, ou (c) o roteiro do fake não existe. Os
 pontos de entrada transformam isso em `SystemExit(mensagem)`: o worker sai com código não zero, o
 container mostra `Exited (1)` e a mensagem fica em `docker compose logs worker`. Essa é a saída
-por má configuração; o worker também pode sair com um traceback durante uma execução real, quando
-o provider levanta um erro (ver Consequências).
+por má configuração. Um erro do provider durante uma execução real não derruba o
+worker: a tarefa termina `FAILED` e o worker continua (ADR-035).
 
 Emendas feitas depois da revisão da Task 1 (decisão do coordenador):
 
@@ -265,40 +265,23 @@ esquecer de medir. Linhas históricas ficam `NULL`.
   `PROVIDER=fake`. Um worker pago mal configurado não chega a reivindicar nada: sai com `Exited
   (1)` e a mensagem no log.
 - O teto é uma **segunda camada**. A primeira, a externa, é o limite de gasto do próprio provedor.
-- **Um erro do provider derruba o processo do worker, e a fila para.** Confirmado no código: em
-  `core/loop.py::run_task`, o único `except` em volta de `provider.generate` é o de `_RunStopped`
-  (cancelamento, prazo, aprovação); `core/worker.py::run_claimed_task`, `run_once` (só
-  `queue.LeaseLost` e, no claim, `_TRANSIENT_DB_ERRORS`) e `run_forever` não capturam mais nada, e
-  `main` só captura `KeyboardInterrupt`. Qualquer exceção do provider que sobreviva às tentativas
-  do próprio SDK (o padrão do SDK não foi verificado aqui) sobe até `asyncio.run`: o worker sai
-  com traceback e código não zero (o `finally` de `run_once` ainda destrói o sandbox), e a tarefa
-  continua `RUNNING`. Quando o lease expira, o próximo worker a reivindica pelo `_CLAIM` e a
-  retomada refaz a chamada que falhou: o planner de novo, se `plan.recorded` não chegou a ser
-  commitado, o turno do agente de novo (o `iteration.started` já está commitado, mas o
-  `model.called` e a linha de `model_calls` não, então o replay mantém a mesma iteração), ou o
-  reviewer de novo, se não há `verify.verdict`. Isso é
-  comportamento do loop anterior a esta trilha, que só ficou alcançável agora, porque o
-  `FakeProvider` nunca levanta. Consequência: um único erro transitório da API para a fila inteira
-  até uma pessoa reiniciar o worker.
+- **Um erro do provider derruba o processo do worker, e a fila para.** Superado pela ADR-035: um
+  erro do provider que sobrevive às tentativas do SDK termina a tarefa `FAILED`, com o motivo na
+  linha do tempo, e o worker continua reivindicando. Qualquer outra exceção que escape do loop
+  também fecha a tarefa como `FAILED`, quando o worker consegue registrá-la. Os fatos do SDK que
+  aqui não tinham sido verificados (o padrão de tentativas, por exemplo) estão na ADR-035.
 - **Por isso o serviço `worker` não tem política de `restart:` no Compose** (hoje não tem, e um
-  teste em `tests/test_compose.py` impede que apareça sem alguém decidir). Com `restart:
-  unless-stopped`, o caso do modelo sem preço abaixo viraria um laço pago e sem limite que o teto
-  não enxerga. Se o worker sair com traceback durante uma execução real, leia o log antes de
-  reiniciar: reiniciar repete a chamada paga. O tratamento de erro do provider no loop (falhar a
-  tarefa gravando uma linha, e dar preço ou recusar um modelo de resposta desconhecido sem perder
-  a linha) é uma trilha futura, e precisa existir antes de qualquer política de restart ou de
-  deploy público.
+  teste em `tests/test_compose.py` impede que apareça sem alguém decidir). Depois da ADR-035 o
+  worker só morre quando não consegue registrar uma falha (banco fora do ar, ou um bug no próprio
+  `_finish`). Uma política de restart o religaria, ele reivindicaria a tarefa depois do lease e
+  repetiria a chamada paga, um laço que o teto não enxerga. Se o worker sair com traceback durante
+  uma execução real, leia o log antes de reiniciar.
 - **Maneiras de o teto contar a menos** (registradas aqui para quem for operar o sistema):
-  1. Uma resposta que nomeia um modelo sem preço levanta `UnknownModelError`
-     (`providers/pricing.py::cost_usd`, chamado dentro de `events.add_model_call`) depois de a
-     chamada ter sido paga, antes de qualquer linha ser criada. Pelo mecanismo acima, a exceção
-     derruba o worker, e **cada início de worker repete a chamada paga e não registrada, até
-     alguém intervir**: o limite correto é uma chamada por início de worker, não uma por tarefa, e
-     a tarefa não termina (sem orçamento de `max_seconds`: com um, o turno do agente repetido acaba
-     em `TIMED_OUT` em `_check_stoppable`, antes da chamada; o planner não tem essa checagem antes
-     dele). A D3 fecha o caso do modelo configurado; o do modelo da resposta fica
-     aberto. Não foi verificado qual `model` a API devolve na resposta para o modelo configurado
-     (descobrir custa uma chamada); se for o mesmo nome configurado, o caso não ocorre.
+  1. Uma resposta que nomeia um modelo sem preço é cobrada pelo preço do modelo pedido (ADR-035,
+     `providers/pricing.py::billed_model`), com um WARNING no log, e a linha de `model_calls` guarda
+     o nome que a API devolveu. Resta o caso de os dois nomes (resposta e pedido) não terem preço:
+     uma chamada paga e não registrada, a tarefa termina `FAILED` e a chamada nunca se repete. Os
+     pontos de entrada configurados não chegam lá (a D3 recusa o modelo configurado sem preço).
   2. A linha de `model_calls` de **qualquer** chamada (agente, planner ou reviewer) é gravada
      (flush) mas só commitada no próximo checkpoint (ADR-019; no planner e no reviewer, junto com
      o evento e o veredito). Um crash ou lease perdido nesse intervalo desfaz a linha de uma

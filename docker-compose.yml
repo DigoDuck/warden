@@ -97,11 +97,12 @@ services:
 
   # Holds /var/run/docker.sock (ADR-012): it creates the per-task sandbox containers on the
   # host's daemon. Root access to the host by design; the agent never sees the socket.
-  # No `restart:` policy, on purpose: a provider error that survives the SDK's retries is not
-  # caught anywhere in the loop and ends the process, leaving the task RUNNING. The next start
-  # reclaims it and repeats the call that failed, which with the real provider is possibly paid
-  # and possibly unrecorded, so the spend cap may never see it (ADR-034). Restart by hand, after reading `docker compose logs
-  # worker`. Do not add a policy until the loop handles provider errors.
+  # No `restart:` policy, on purpose. A provider error now ends the task FAILED and the worker
+  # keeps running (ADR-035), but the worker can still die when it cannot record a failure (the
+  # database is down, or a bug in the terminal path itself). The task is then left RUNNING; a
+  # restart policy would bring the worker back, reclaim it after the lease and repeat a call that
+  # was already paid for, and the spend cap may never see it. Restart by hand, after reading
+  # `docker compose logs worker`.
   worker:
     <<: *backend
     command: python -m warden.core.worker
