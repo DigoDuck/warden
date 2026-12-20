@@ -5,6 +5,7 @@ No Postgres and no Docker. Every Settings is built with explicit values and `_en
 file these tests must not depend on.
 """
 
+import os
 import pathlib
 from decimal import Decimal
 
@@ -149,10 +150,12 @@ def test_fake_without_a_usable_script_fails_at_build_time(
         build_provider_factory(_settings(), fake_script=fake_script)
 
 
+@pytest.mark.parametrize("key", ["", "   "])
 def test_anthropic_without_a_key_fails_before_any_client_exists(
-    recorder: type[_RecordingClient],
+    recorder: type[_RecordingClient], key: str
 ) -> None:
-    settings = _settings(warden_provider="anthropic")
+    # A whitespace-only key is no key: it would build a client whose first call is a paid 401.
+    settings = _settings(warden_provider="anthropic", anthropic_api_key=SecretStr(key))
     with pytest.raises(ProviderConfigError, match="ANTHROPIC_API_KEY is not set"):
         build_provider_factory(settings)
     assert recorder.instances == []
@@ -168,6 +171,22 @@ def test_anthropic_with_an_unpriced_model_fails_before_any_client_exists(
     )
     with pytest.raises(ProviderConfigError, match="claude-not-priced"):
         build_provider_factory(settings)
+    assert recorder.instances == []
+
+
+def test_anthropic_with_a_zero_priced_model_fails_before_any_client_exists(
+    recorder: type[_RecordingClient],
+) -> None:
+    """fake-model is priced at zero: under a real provider its rows would never move the cap."""
+    settings = _settings(
+        warden_provider="anthropic",
+        warden_model="fake-model",
+        anthropic_api_key=SecretStr(fake_secrets.anthropic_key()),
+    )
+    with pytest.raises(ProviderConfigError, match="fake-model") as excinfo:
+        build_provider_factory(settings)
+    # The message names the offending model once, and must not list it as a valid choice.
+    assert str(excinfo.value).count("fake-model") == 1
     assert recorder.instances == []
 
 
@@ -192,7 +211,14 @@ def test_anthropic_builds_one_provider_with_the_configured_model_and_key(
 
 
 def test_the_suite_never_sees_a_real_provider() -> None:
-    """Pins the conftest hook: the owner's .env must not turn `make test` into a paid run."""
+    """Pins the conftest hook: the owner's .env must not turn `make test` into a paid run.
+
+    The os.environ asserts are what fail without the hook on any machine (the Settings defaults
+    alone are already fake); subprocess workers inherit exactly these variables.
+    """
+    assert os.environ.get("WARDEN_PROVIDER") == "fake"
+    assert os.environ.get("ANTHROPIC_API_KEY") == ""
+    assert os.environ.get("WARDEN_DAILY_SPEND_CAP_USD") == "1000000"
     settings = get_settings()
     assert settings.warden_provider == "fake"
     assert settings.anthropic_api_key.get_secret_value() == ""
