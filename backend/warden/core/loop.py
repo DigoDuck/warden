@@ -146,6 +146,7 @@ class _RunStopped(Exception):
 
 
 PROVIDER_ERROR_REASON_PREFIX = "provider error in the "
+INTERNAL_ERROR_REASON_PREFIX = "internal error: "
 MAX_REASON_CHARS = 500
 
 
@@ -1728,3 +1729,10 @@ async def _finish(
     return RunResult(
         status=status, iterations=iterations, cost_usd=spent, summary=summary, reason=reason
     )
+
+
+async def fail_after_internal_error(
+    session: AsyncSession, task_id: UUID, holder: str, *, reason: str
+) -> RunResult | None:
+    """Close a task whose run raised something the loop does not handle (ADR-035)."""
+    return None

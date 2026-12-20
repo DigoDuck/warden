@@ -37,7 +37,7 @@ import docker.errors
 from sqlalchemy import select
 from warden.config import get_settings
 from warden.core import events
-from warden.core.loop import PROVIDER_ERROR_REASON_PREFIX, Budget
+from warden.core.loop import INTERNAL_ERROR_REASON_PREFIX, PROVIDER_ERROR_REASON_PREFIX, Budget
 from warden.core.worker import POLICY_FILE, TERMINAL_STATUSES, WORKSPACE, Worker
 from warden.metrics.summary import read_runs
 from warden.models import Evidence, Task, Verdict
@@ -83,7 +83,7 @@ TEST_DB = os.environ.get("WARDEN_TEST_DB", "warden_evals_coding")
 # A task that ended FAILED with one of these reasons did not produce a model result (ADR-035):
 # run_item reports it as an error instead of scoring it. Matched against the loop's own prefix,
 # like coding_checks matches "reached max_iterations".
-_NOT_SCORED_PREFIXES = (PROVIDER_ERROR_REASON_PREFIX,)
+_NOT_SCORED_PREFIXES = (PROVIDER_ERROR_REASON_PREFIX, INTERNAL_ERROR_REASON_PREFIX)
 
 # Per-task ceilings (spec §7). The worker's own budget, not the task's: `merge_budget` only
 # narrows a worker ceiling, and these ARE the ceiling.
