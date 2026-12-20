@@ -37,6 +37,7 @@ from warden.api.schemas import (
 )
 from warden.core import cancel, queue
 from warden.core import events as core_events
+from warden.core import spend as core_spend
 from warden.core.events import ITERATION_STARTED, PLAN_RECORDED, VERIFY_STARTED
 from warden.identity import Claims
 from warden.models import (
@@ -215,6 +216,7 @@ async def list_tasks(
 @router.post("", response_model=TaskOut, status_code=201)
 async def submit_task(
     body: TaskCreate,
+    request: Request,
     response: Response,
     session: SessionDep,
     claims: Annotated[Claims, Depends(require_scope("tasks:write"))],
@@ -256,6 +258,20 @@ async def submit_task(
         .limit(1)
     )
     if already_submitted is None:
+        # Only a NEW submission is gated: a replay of an existing key (the else branch) must
+        # keep answering 200 even while capped, or a client retrying after a lost response
+        # would be told its already-created task does not exist. The check sits before the
+        # audit row, and the rollback undoes the enqueue above, so a refusal leaves no task
+        # and no task.submitted row. `cap_reached` is the one definition of "capped" that
+        # the claim and the worker log use too.
+        cap: Decimal | None = request.app.state.daily_spend_cap_usd
+        if cap is not None and core_spend.cap_reached(
+            await core_spend.spent_in_window(session), cap
+        ):
+            await session.rollback()
+            raise HTTPException(
+                429, "spend cap for the last 24 hours reached; the task was not created"
+            )
         await audit.append(
             session,
             actor_type="user",

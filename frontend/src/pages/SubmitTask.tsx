@@ -46,7 +46,10 @@ export function SubmitTask() {
   }
 
   const serverValidationErrors = validationMessages(error);
-  const isUnexpectedError = error !== null && !(error instanceof ApiError && error.status === 422);
+  // 429 is the spend cap (warden.api.routes_tasks.submit_task): a known state with its own message.
+  const isSpendCapped = error instanceof ApiError && error.status === 429;
+  const isUnexpectedError =
+    error !== null && !(error instanceof ApiError && (error.status === 422 || error.status === 429));
 
   return (
     <div>
@@ -78,6 +81,12 @@ export function SubmitTask() {
             {message}
           </p>
         ))}
+        {isSpendCapped && (
+          <p role="alert" className="text-danger">
+            O teto de gasto das últimas 24 horas foi atingido. A tarefa não foi criada; tente novamente
+            mais tarde.
+          </p>
+        )}
         {isUnexpectedError && (
           <p role="alert" className="text-danger">
             Falha ao enviar a tarefa. Tente novamente.

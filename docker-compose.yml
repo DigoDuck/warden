@@ -1,6 +1,6 @@
 # `docker compose up` from a clean clone: db, migrations, signing key, api, worker and UI,
-# with FakeProvider (no API key). Host ports are variables because the usual ones are taken
-# on a dev box (see .env.example).
+# with FakeProvider unless WARDEN_PROVIDER says otherwise. Host ports are variables because the
+# usual ones are taken on a dev box (see .env.example).
 
 x-backend: &backend
   build:
@@ -12,6 +12,14 @@ x-backend: &backend
     # beat the .env file in pydantic-settings, so a localhost URL there cannot leak in.
     DATABASE_URL: postgresql+asyncpg://warden:warden@db:5432/warden
     JWT_PRIVATE_KEY_PATH: /keys/jwt-private.pem
+    # print() to a pipe is block-buffered, and a container has no tty. Without this the worker's
+    # startup and spend-cap lines (the way to learn why queued tasks are not starting) reach
+    # `docker compose logs` late or never.
+    PYTHONUNBUFFERED: "1"
+    # api (refuses new submissions with 429) and worker (stops claiming) must read ONE cap, so
+    # it lives in the shared anchor. The default equals the Settings default: Compose turns an
+    # unset `${VAR:-}` into an empty string, which pydantic rejects as an invalid number.
+    WARDEN_DAILY_SPEND_CAP_USD: ${WARDEN_DAILY_SPEND_CAP_USD:-2.00}
 
 services:
   db:
@@ -89,6 +97,11 @@ services:
 
   # Holds /var/run/docker.sock (ADR-012): it creates the per-task sandbox containers on the
   # host's daemon. Root access to the host by design; the agent never sees the socket.
+  # No `restart:` policy, on purpose: a provider error that survives the SDK's retries is not
+  # caught anywhere in the loop and ends the process, leaving the task RUNNING. The next start
+  # reclaims it and repeats the call that failed, which with the real provider is possibly paid
+  # and possibly unrecorded, so the spend cap may never see it (ADR-034). Restart by hand, after reading `docker compose logs
+  # worker`. Do not add a policy until the loop handles provider errors.
   worker:
     <<: *backend
     command: python -m warden.core.worker
@@ -98,6 +111,19 @@ services:
       # that is down never fails a task, the exporter just logs it.
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       OTEL_SERVICE_NAME: warden-worker
+      # Provider, model and secrets: only the worker spends money or talks to GitHub, so only
+      # it holds them (the api gets the cap and nothing else). Values come from the shell or
+      # the root .env at `up` time and live only in the running container's environment, never
+      # in an image: the root .dockerignore excludes .env files at any depth from the repo-root
+      # build context that backend/ and frontend/ are built from. Each default equals
+      # the Settings default (tests/test_compose.py pins that), because an unset `${VAR:-}`
+      # becomes an empty string and pydantic reads an empty WARDEN_PROVIDER as invalid.
+      WARDEN_PROVIDER: ${WARDEN_PROVIDER:-fake}
+      WARDEN_MODEL: ${WARDEN_MODEL:-claude-opus-5-5}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_REPO: ${GITHUB_REPO:-}
+      GITHUB_API_URL: ${GITHUB_API_URL:-https://api.github.com}
     # SIGTERM makes the worker finish the task it holds and then exit (worker.stop). Compose's
     # default 10 s before SIGKILL is shorter than one verification (mypy alone takes ~30 s on
     # the target repo), and a worker killed mid-task leaves its sandbox container running.

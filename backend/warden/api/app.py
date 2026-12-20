@@ -6,6 +6,8 @@ same way tests/test_identity.py never calls `identity.load_keys()`. Production w
 real ones in `warden.api.main`, which is what `make api` runs.
 """
 
+from decimal import Decimal
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -18,10 +20,18 @@ from warden.api.routes_tasks import router as tasks_router
 from warden.identity import KeyPair
 
 
-def create_app(*, session_factory: async_sessionmaker[AsyncSession], keys: KeyPair) -> FastAPI:
+def create_app(
+    *,
+    session_factory: async_sessionmaker[AsyncSession],
+    keys: KeyPair,
+    daily_spend_cap_usd: Decimal | None = None,
+) -> FastAPI:
     app = FastAPI(title="Warden API")
     app.state.session_factory = session_factory
     app.state.keys = keys
+    # None means "no cap": tests that build the app directly. Production always passes the
+    # Settings value (api/main.py), which cannot be None.
+    app.state.daily_spend_cap_usd = daily_spend_cap_usd
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

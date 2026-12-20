@@ -101,4 +101,24 @@ describe("SubmitTask", () => {
 
     expect(await screen.findByText(/at most 20000 characters/i)).toBeInTheDocument();
   });
+
+  it("explains a submission refused by the spend cap", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          detail: "spend cap for the last 24 hours reached; the task was not created",
+        }),
+        { status: 429 },
+      ),
+    );
+
+    renderPage();
+    await userEvent.type(screen.getByLabelText(/especificação da tarefa/i), "faz algo");
+    await userEvent.click(screen.getByRole("button", { name: /enviar tarefa/i }));
+
+    expect(
+      await screen.findByText(/O teto de gasto das últimas 24 horas foi atingido/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Falha ao enviar a tarefa/i)).not.toBeInTheDocument();
+  });
 });

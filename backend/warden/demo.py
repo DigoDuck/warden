@@ -4,6 +4,9 @@ Two providers, one code path. `--provider fake` replays a script and costs nothi
 `--provider anthropic` calls the real API and spends money, which is why the budget
 ceiling below is low and explicit.
 
+Without `--provider` the provider comes from `WARDEN_PROVIDER` (default fake); the Makefile
+targets pass it explicitly.
+
 Week 1 runs the loop in this process. Week 2 moves it behind the queue and a worker.
 """
 
@@ -25,7 +28,7 @@ from warden.models import Evidence, User, Verdict
 from warden.models import Task as TaskRow
 from warden.plan.planner import ProviderPlanner
 from warden.policy.engine import load_policy, never_readable
-from warden.providers.base import ModelProvider
+from warden.providers.factory import ProviderConfigError, build_provider_factory
 from warden.sandbox.docker import Sandbox, SandboxProfile, discard_workspace_volume
 from warden.tools.sandboxed import build_publish_registry, build_registry
 from warden.verify.reviewer import ProviderReviewer
@@ -44,28 +47,16 @@ SPEC = "List the files in this repository and summarise what the project does."
 DEMO_BUDGET = Budget(max_iterations=8, max_usd=Decimal("0.25"))
 
 
-def build_provider(kind: str) -> ModelProvider:
-    if kind == "fake":
-        from warden.providers.fake import FakeProvider
-
-        return FakeProvider.from_yaml(FAKE_SCRIPT)
-
-    from anthropic import AsyncAnthropic
-
-    from warden.providers.anthropic import AnthropicProvider
-
-    api_key = get_settings().anthropic_api_key
-    if not api_key:
-        raise SystemExit(
-            "ANTHROPIC_API_KEY is not set. Put it in the .env file at the repository root, "
-            "or run `make demo-fake`, which needs no key and costs nothing."
-        )
-    return AnthropicProvider(AsyncAnthropic(api_key=api_key))
-
-
-async def main(kind: str) -> int:
-    provider = build_provider(kind)
-    engine = make_engine(get_settings().database_url)
+async def main(kind: str | None) -> int:
+    settings = get_settings()
+    if kind is not None:
+        # The Makefile targets are explicit (demo-fake, demo); no flag means WARDEN_PROVIDER.
+        settings = settings.model_copy(update={"warden_provider": kind})
+    try:
+        provider = build_provider_factory(settings, fake_script=FAKE_SCRIPT)()
+    except ProviderConfigError as exc:
+        raise SystemExit(str(exc)) from None
+    engine = make_engine(settings.database_url)
     session_factory = make_session_factory(engine)
 
     async with session_factory() as session:
@@ -152,5 +143,5 @@ async def main(kind: str) -> int:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--provider", choices=["fake", "anthropic"], default="fake")
+    parser.add_argument("--provider", choices=["fake", "anthropic"], default=None)
     sys.exit(asyncio.run(main(parser.parse_args().provider)))

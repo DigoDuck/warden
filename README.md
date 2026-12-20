@@ -40,6 +40,29 @@ próprio na primeira subida e nunca sobrescrita; isso é conveniência de **dev*
 vem de um segredo. O worker monta `/var/run/docker.sock` para criar os sandboxes (risco aceito
 na [ADR-012](docs/adr/ADR-012-worker-docker-socket.md)).
 
+**Com o modelo real.** Escreva no `.env` da raiz (o Compose lê esse arquivo na hora do `up`; nada
+disso entra numa imagem) e suba de novo com `docker compose up -d`:
+
+```dotenv
+WARDEN_PROVIDER=anthropic
+# só o worker recebe a chave
+ANTHROPIC_API_KEY=...
+WARDEN_DAILY_SPEND_CAP_USD=2.00
+```
+
+O teto vale para as **últimas 24 horas** (janela deslizante), somando todas as tarefas. Atingido o
+teto, `POST /tasks` responde 429 e a UI avisa que a tarefa não foi criada; as tarefas que já
+estavam na fila esperam, e voltam a ser pegas quando a janela libera ou o teto sobe. Mudar o teto
+pede `docker compose up -d` (um `restart` não relê o `.env`). `docker compose logs worker` mostra
+o provider (e o modelo, quando é o real) e o teto na partida, e uma linha quando o worker entra ou
+sai do estado de teto. Se o worker sair com um traceback durante uma execução real, não o reinicie
+sem ler o log: um erro do provider derruba o processo, e reiniciar repete a chamada paga. Com
+`GITHUB_TOKEN` e `GITHUB_REPO` no `.env`, o worker também recebe esses valores, e uma tarefa
+concluída pela UI que alterou arquivos para em aprovação humana antes de abrir o PR (sem
+alterações, termina na hora). Detalhes e limites do teto na
+[ADR-034](docs/adr/ADR-034-provider-selection-and-spend-cap.md). Nunca rode `docker compose
+config` sem `--quiet`: ele imprime os valores interpolados, a chave inclusive.
+
 ## Quickstart (desenvolvimento local, com `uv`)
 
 Nenhum passo abaixo pede chave de API: o primeiro contato com o projeto usa só o
@@ -69,7 +92,9 @@ ciclo de vida do agente); ver `evals/datasets/behavioral_v1.yaml`.
 Para ver o control plane decidindo em tempo real pela UI (a mesma tarefa acima, mas com API,
 frontend e um passo de aprovação humana no meio): [`examples/walkthrough/README.md`](examples/walkthrough/README.md).
 
-Com `ANTHROPIC_API_KEY` no `.env`, `make demo` roda a mesma tarefa contra o modelo real.
+Com `ANTHROPIC_API_KEY` no `.env`, `make demo` roda a mesma tarefa contra o modelo real (custa
+dinheiro; sem chave o comando recusa antes de chamar o modelo). As linhas que ele grava contam para o teto
+de gasto de 24 horas, mas o demo em si não é barrado por ele.
 
 ## Stack
 

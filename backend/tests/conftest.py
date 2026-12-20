@@ -79,3 +79,15 @@ def keys() -> KeyPair:
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public_key = private_key.public_key()
     return KeyPair(private_key=private_key, public_key=public_key, kid=_kid_for(public_key))
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # The .env file holds the owner's real provider and key. Environment variables beat .env in
+    # pydantic-settings, and every subprocess worker a test starts inherits os.environ, so pinning
+    # them here keeps the whole suite on the free provider: `make test` can never start a paid
+    # worker. The cap is pinned high because tests commit priced rows and the cap is not what
+    # those tests are about; tests of the cap pass explicit values.
+    os.environ["WARDEN_PROVIDER"] = "fake"
+    os.environ["ANTHROPIC_API_KEY"] = ""
+    os.environ["WARDEN_DAILY_SPEND_CAP_USD"] = "1000000"
+    get_settings.cache_clear()

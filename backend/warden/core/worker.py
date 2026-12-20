@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from warden import telemetry
 from warden.config import get_settings
-from warden.core import cancel, events, queue
+from warden.core import cancel, events, queue, spend
 from warden.core.loop import Budget, RunResult, run_task
 from warden.core.replay import ResumeState, rebuild
 from warden.db import make_engine, make_session_factory
@@ -38,6 +38,7 @@ from warden.models import Task
 from warden.plan.planner import Planner, ProviderPlanner
 from warden.policy.engine import Policy, load_policy, never_readable
 from warden.providers.base import ModelProvider
+from warden.providers.factory import ProviderConfigError, build_provider_factory
 from warden.sandbox.docker import (
     Sandbox,
     SandboxProfile,
@@ -358,7 +359,10 @@ class Worker:
         budget: Budget | None = None,
         profile: SandboxProfile | None = None,
         keep_workspaces: bool = False,
+        daily_spend_cap_usd: Decimal | None = None,
     ) -> None:
+        self._daily_spend_cap_usd = daily_spend_cap_usd
+        self._capped = False
         self._sessions = session_factory
         self._provider_factory = provider_factory
         self._policy = policy
@@ -379,23 +383,54 @@ class Worker:
         self.id = worker_id()
         self._stopping = asyncio.Event()
 
+    def _note_cap(self, capped: bool, spent: Decimal | None) -> None:
+        """Say so once when the worker enters the capped state and once when it leaves it.
+
+        Only on a transition: run_forever polls every second, and a line per poll would bury
+        the log. This is where the user learns why queued tasks are not starting.
+        """
+        cap = self._daily_spend_cap_usd
+        if capped and not self._capped:
+            print(
+                f"worker {self.id}: spend cap reached (US$ {spent} of US$ {cap} in the last "
+                "24 h); not claiming"
+            )
+        elif not capped and self._capped:
+            print(f"worker {self.id}: spend back under the cap; claiming again")
+        self._capped = capped
+
     def stop(self) -> None:
         """Ask the worker to finish the current task and then exit."""
         self._stopping.set()
 
     async def run_once(self) -> RunResult | None:
-        """Claim one task and run it. None means the queue was empty, or the database was
-        briefly unreachable while claiming (see the `except` below): `run_forever` treats
-        both the same way, an idle poll's worth of backoff before trying again, which is
-        what turns a downed database (seen for real when Docker Desktop restarts) into a
-        worker that keeps polling instead of one that dies.
+        """Claim one task and run it. None means the queue was empty, the spend cap held the
+        claim back, or the database was briefly unreachable while claiming (see the `except`
+        below): `run_forever` treats all of them the same way, an idle poll's worth of backoff
+        before trying again, which is what turns a downed database (seen for real when Docker
+        Desktop restarts) into a worker that keeps polling instead of one that dies.
         """
         try:
             async with self._sessions() as session:
-                task = await queue.claim(session, self.id, lease_seconds=self._lease_seconds)
+                task = await queue.claim(
+                    session,
+                    self.id,
+                    lease_seconds=self._lease_seconds,
+                    daily_spend_cap_usd=self._daily_spend_cap_usd,
+                )
+                spent: Decimal | None = None
+                # claim returns None both for an empty queue and for a capped one. Reading the
+                # total again (same session, same window SQL) tells them apart for the log.
+                if task is None and self._daily_spend_cap_usd is not None:
+                    spent = await spend.spent_in_window(session)
                 await session.commit()
         except _TRANSIENT_DB_ERRORS:
             return None
+        if self._daily_spend_cap_usd is not None:
+            # A claim that returned a task counts as "not capped".
+            self._note_cap(
+                spent is not None and spend.cap_reached(spent, self._daily_spend_cap_usd), spent
+            )
         if task is None:
             return None
         task_id = task.id
@@ -503,8 +538,9 @@ async def main() -> int:  # pragma: no cover - process entry point
     parser.add_argument(
         "--script",
         type=pathlib.Path,
-        default=DEMO_SCRIPT,
-        help="FakeProvider YAML script to replay instead of the demo one.",
+        default=None,
+        help="Replays a FakeProvider YAML script instead of the demo one; "
+        "only with WARDEN_PROVIDER=fake.",
     )
     # First needed by tests/test_durability.py: the default policy has no allow rule for a
     # long-running command, on purpose, and loosening it so a probe can run one would loosen
@@ -519,6 +555,23 @@ async def main() -> int:  # pragma: no cover - process entry point
     args = parser.parse_args()
 
     settings = get_settings()
+    # Provider checks come BEFORE load_keys, the tracing setup and the database: a paid worker
+    # with a bad configuration must exit non-zero having touched nothing. --script is refused
+    # with a real provider so a stray flag (or a test that passes it) can never start a worker
+    # that spends money while believing it replays a script.
+    if args.script is not None and settings.warden_provider != "fake":
+        raise SystemExit(
+            "--script replays a FakeProvider script and needs WARDEN_PROVIDER=fake "
+            f"(got {settings.warden_provider})"
+        )
+    try:
+        # resume_aware: every claim gets a fresh provider, and a resumed task (after an
+        # approval or a crash) must continue the script, not replay it from step 0.
+        provider_factory = build_provider_factory(
+            settings, fake_script=args.script or DEMO_SCRIPT, resume_aware=True
+        )
+    except ProviderConfigError as exc:
+        raise SystemExit(str(exc)) from None
     # Fails fast with `identity.jwt.load_keys`'s own "run make keys" message when no key has
     # been generated yet: a worker cannot run a single task without one to sign per-call
     # agent tokens with (ADR-025), so finding out at the first claim, mid-run, would be worse
@@ -530,21 +583,29 @@ async def main() -> int:  # pragma: no cover - process entry point
     engine = make_engine(settings.database_url)
     sessions = make_session_factory(engine)
 
-    def provider_factory() -> ModelProvider:
-        from warden.providers.fake import FakeProvider
-
-        # resume_aware: every claim gets a fresh provider, and a resumed task (after an
-        # approval or a crash) must continue the script, not replay it from step 0.
-        return FakeProvider.from_yaml(args.script, resume_aware=True)
-
-    worker = Worker(sessions, provider_factory, load_policy(args.policy), WORKSPACE, keys)
+    worker = Worker(
+        sessions,
+        provider_factory,
+        load_policy(args.policy),
+        WORKSPACE,
+        keys,
+        daily_spend_cap_usd=settings.warden_daily_spend_cap_usd,
+    )
 
     loop = asyncio.get_running_loop()
     for signame in ("SIGINT", "SIGTERM"):
         with contextlib.suppress(AttributeError, NotImplementedError):
             loop.add_signal_handler(getattr(signal, signame), worker.stop)
 
-    print(f"worker {worker.id} waiting for tasks")
+    provider_note = (
+        "fake"
+        if settings.warden_provider == "fake"
+        else f"{settings.warden_provider} model={settings.warden_model}"
+    )
+    print(
+        f"worker {worker.id} waiting for tasks (provider={provider_note}, "
+        f"spend cap US$ {settings.warden_daily_spend_cap_usd} per 24 h)"
+    )
     try:
         await worker.run_forever()
     except KeyboardInterrupt:

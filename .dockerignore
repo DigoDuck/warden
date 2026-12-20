@@ -1,7 +1,10 @@
 # Nothing secret or heavy ever enters a build context (and so never an image layer).
-.env
-.env.*
-!.env.example
+# `**/` also matches zero directories (Docker docs), so these cover the root and any depth:
+# `COPY backend/ ./` would otherwise bake a backend/.env into the image. The last matching
+# line wins, so the exception for the template stays after the exclusions.
+**/.env
+**/.env.*
+!**/.env.example
 .keys
 **/*.pem
 .git

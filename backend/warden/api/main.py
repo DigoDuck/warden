@@ -15,4 +15,5 @@ _settings = get_settings()
 app = create_app(
     session_factory=make_session_factory(make_engine(_settings.database_url)),
     keys=load_keys(_settings),
+    daily_spend_cap_usd=_settings.warden_daily_spend_cap_usd,
 )

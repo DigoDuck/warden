@@ -161,7 +161,12 @@ async def read_events(session: AsyncSession, task_id: UUID) -> list[TaskEvent]:
 
 
 async def add_model_call(
-    session: AsyncSession, task_id: UUID, completion: Completion, *, purpose: str = "agent"
+    session: AsyncSession,
+    task_id: UUID,
+    completion: Completion,
+    *,
+    purpose: str = "agent",
+    latency_ms: int,
 ) -> ModelCall:
     """Persist one model call. Cost is computed here, next to the tokens that produced it,
     so the number in the database and the number the loop bills are the same number."""
@@ -173,6 +178,7 @@ async def add_model_call(
         tokens_in=completion.usage.input_tokens,
         tokens_out=completion.usage.output_tokens,
         cost_usd=cost_usd(completion.model, completion.usage),
+        latency_ms=latency_ms,
         error=completion.refusal.explanation if completion.refusal else None,
     )
     session.add(row)
@@ -181,10 +187,16 @@ async def add_model_call(
 
 
 async def record_model_call(
-    session: AsyncSession, task_id: UUID, completion: Completion, *, purpose: str = "agent"
+    session: AsyncSession,
+    task_id: UUID,
+    completion: Completion,
+    *,
+    purpose: str = "agent",
+    latency_ms: int,
 ) -> Decimal:
     """`add_model_call`, returning only what it cost (what the agent loop bills against)."""
-    return (await add_model_call(session, task_id, completion, purpose=purpose)).cost_usd
+    row = await add_model_call(session, task_id, completion, purpose=purpose, latency_ms=latency_ms)
+    return row.cost_usd
 
 
 async def record_tool_call(

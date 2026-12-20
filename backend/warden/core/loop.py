@@ -463,7 +463,9 @@ async def run_task(
                         messages, tools=tool_schemas, system=SYSTEM_PROMPT
                     )
                     latency_ms = int((time.monotonic() - called) * 1000)
-                    cost = await events.record_model_call(session, task.id, completion)
+                    cost = await events.record_model_call(
+                        session, task.id, completion, latency_ms=latency_ms
+                    )
                     model_span.set(_model_attributes(completion, cost, latency_ms))
                 spent += cost
                 await events.append_event(
@@ -1104,7 +1106,9 @@ async def _plan(
         asked = time.monotonic()
         result = await planner.plan(task.spec)
         latency_ms = int((time.monotonic() - asked) * 1000)
-        call = await events.add_model_call(session, task.id, result.completion, purpose="planner")
+        call = await events.add_model_call(
+            session, task.id, result.completion, purpose="planner", latency_ms=latency_ms
+        )
         plan_span.set(_model_attributes(result.completion, call.cost_usd, latency_ms))
     payload: dict[str, Any] = {"cost_usd": str(call.cost_usd)}
     message: UserMessage | None = None
@@ -1241,7 +1245,7 @@ async def _verify_and_finish(
             review = await reviewer.review(task.spec, evidence)
             latency_ms = int((time.monotonic() - asked) * 1000)
             call = await events.add_model_call(
-                session, task.id, review.completion, purpose="reviewer"
+                session, task.id, review.completion, purpose="reviewer", latency_ms=latency_ms
             )
             fields = verdict_row_fields(review)
             review_span.set(
