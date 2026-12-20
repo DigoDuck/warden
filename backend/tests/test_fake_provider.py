@@ -6,10 +6,19 @@ from decimal import Decimal
 
 import pytest
 
-from warden.providers.base import AssistantMessage, Message, ToolCall, ToolSchema, UserMessage
+from warden.plan.planner import PLAN_TOOL
+from warden.providers.base import (
+    AssistantMessage,
+    Message,
+    ProviderError,
+    ToolCall,
+    ToolSchema,
+    UserMessage,
+)
 from warden.providers.fake import FakeProvider, ScriptExhausted, ScriptStep
 from warden.providers.pricing import cost_usd
 
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "script_minimal.yaml"
 ONE_TURN = [UserMessage(text="read the repo")]
 
@@ -207,3 +216,30 @@ async def test_a_fake_completion_carries_the_requested_model() -> None:
     assert default.requested_model == "fake-model"
     explicit = await provider.generate(ONE_TURN, model="claude-sonnet-5")
     assert explicit.requested_model == "claude-sonnet-5"
+
+
+async def test_a_scripted_error_step_raises_a_provider_error() -> None:
+    provider = FakeProvider.from_yaml(REPO_ROOT / "examples" / "provider-error-script.yaml")
+    plan_tool = ToolSchema(name=PLAN_TOOL, description="plan", input_schema={"type": "object"})
+
+    # The planner gets the default plan and does not move the cursor.
+    planned = await provider.generate(ONE_TURN, tools=[plan_tool])
+    assert planned.tool_calls[0].name == PLAN_TOOL
+
+    with pytest.raises(ProviderError) as excinfo:
+        await provider.generate(ONE_TURN)
+    assert excinfo.value.provider == "fake"
+    assert excinfo.value.error_type == "OverloadedError"
+    assert excinfo.value.status_code == 529
+
+
+def test_an_error_step_cannot_also_call_tools(tmp_path: pathlib.Path) -> None:
+    script = tmp_path / "bad.yaml"
+    script.write_text(
+        "script:\n"
+        "  - error: { type: OverloadedError }\n"
+        "    tool_call: { name: read_file, args: { path: a } }\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="step 0"):
+        FakeProvider.from_yaml(script)
