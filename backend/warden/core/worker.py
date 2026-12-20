@@ -359,7 +359,10 @@ class Worker:
         budget: Budget | None = None,
         profile: SandboxProfile | None = None,
         keep_workspaces: bool = False,
+        daily_spend_cap_usd: Decimal | None = None,
     ) -> None:
+        self._daily_spend_cap_usd = daily_spend_cap_usd
+        self._capped = False
         self._sessions = session_factory
         self._provider_factory = provider_factory
         self._policy = policy
@@ -379,6 +382,9 @@ class Worker:
         self._keep_workspaces = keep_workspaces
         self.id = worker_id()
         self._stopping = asyncio.Event()
+
+    def _note_cap(self, capped: bool, spent: Decimal | None) -> None:
+        pass
 
     def stop(self) -> None:
         """Ask the worker to finish the current task and then exit."""

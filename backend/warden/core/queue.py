@@ -13,6 +13,7 @@ Two mechanisms carry the whole design:
   dies holds its task only until the lease expires; a worker that is alive keeps extending.
 """
 
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import select, text
@@ -118,7 +119,11 @@ async def enqueue(
 
 
 async def claim(
-    session: AsyncSession, worker_id: str, *, lease_seconds: int = DEFAULT_LEASE_SECONDS
+    session: AsyncSession,
+    worker_id: str,
+    *,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    daily_spend_cap_usd: Decimal | None = None,
 ) -> Task | None:
     """Take ownership of one runnable task, or return None if there is nothing to take."""
     claimed_id = await session.scalar(
