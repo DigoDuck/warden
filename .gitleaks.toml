@@ -1,9 +1,10 @@
 title = "Warden gitleaks config"
 
-# Everything in the default ruleset stays on. The two entries below only silence findings
-# that were reviewed and are not credentials. Each one is pinned to a path AND to the exact
-# value (condition = "AND"), so the same string in any other file is still reported, and so
-# is any other string in the same file.
+# Everything in the default ruleset stays on. The two entries below silence findings that
+# were reviewed and are not credentials: the first is made-up fixture values in a test, the
+# second is a false positive on a public repository name. Each one is pinned to a path AND
+# to the exact value (condition = "AND"), so the same string in any other file is still
+# reported, and so is any other string in the same file.
 
 [extend]
 useDefault = true
