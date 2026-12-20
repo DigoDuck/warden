@@ -14,7 +14,7 @@ Em construção. Fonte de verdade do escopo:
 
 - [`docs/briefing.md`](docs/briefing.md) — produto, arquitetura, stack e decisões fechadas.
 - [`docs/plano-12-semanas.md`](docs/plano-12-semanas.md) — plano de execução, semana a semana.
-- [`docs/plano-finalizacao.md`](docs/plano-finalizacao.md) — plano atual: oito fases até a `v1.0.0`.
+- [`docs/plano-finalizacao.md`](docs/plano-finalizacao.md): plano atual: oito fases até a `v1.0.0`.
 - [`docs/metrics.md`](docs/metrics.md) — o que já foi medido de verdade (behavioral evals hoje;
   capability evals quando a chave da Anthropic chegar).
 - [`docs/adr/`](docs/adr/) — decisões não óbvias, uma por arquivo.
@@ -64,7 +64,7 @@ provando um comportamento específico (nega segredo, respeita cancelamento, para
 sobrevive a um crash real do worker, redige argumento com cara de segredo, ...); 2 dos 12 ficam
 `pending` porque dependem de features que ainda não existem (o caso 4, `tool-outside-manifest-denied-and-incident`,
 precisa de manifesto de capacidades e de registro de incidentes; o caso 9, `revoked-agent-cannot-claim`, do
-ciclo de vida do agente) — ver `evals/datasets/behavioral_v1.yaml`.
+ciclo de vida do agente); ver `evals/datasets/behavioral_v1.yaml`.
 
 Para ver o control plane decidindo em tempo real pela UI (a mesma tarefa acima, mas com API,
 frontend e um passo de aprovação humana no meio): [`examples/walkthrough/README.md`](examples/walkthrough/README.md).

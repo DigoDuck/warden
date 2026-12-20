@@ -11,7 +11,7 @@ Fonte de verdade do escopo, neste repo:
 
 - `docs/briefing.md` — produto, arquitetura, módulos, stack, modelo de dados, policy, decisões fechadas.
 - `docs/plano-12-semanas.md` — semana a semana, com checklist "Pronto quando" verificável por comando.
-- `docs/plano-finalizacao.md` — plano de execução atual: oito fases até a `v1.0.0`. Substitui a ordem das
+- `docs/plano-finalizacao.md`: plano de execução atual: oito fases até a `v1.0.0`. Substitui a ordem das
   semanas 7 a 12; as checklists "Pronto quando" do plano de 12 semanas continuam valendo.
 - `docs/adr/` — toda decisão não óbvia vira ADR no mesmo dia.
 - `docs/journal.md` — 5 linhas por semana, na sexta.
