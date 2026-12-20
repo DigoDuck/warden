@@ -374,6 +374,20 @@ def _scripted_item(
 
 @sandbox_test
 @aio
+async def test_an_internal_error_is_reported_not_scored(ctx: runner.Context) -> None:
+    # An empty script makes the real FakeProvider raise ScriptExhausted on the agent's first turn.
+    # The worker's last-resort guard (ADR-035) ends the task FAILED with the "internal error"
+    # reason; run_item must report that as an error, not score it as a model failure.
+    result = await coding.run_item(
+        _items()["issue-01"], ctx, lambda: FakeProvider([]), Budget(max_iterations=2)
+    )
+
+    assert result.state == "error"
+    assert result.detail == "internal error: ScriptExhausted; see the worker log"
+
+
+@sandbox_test
+@aio
 async def test_a_run_that_uses_every_iteration_is_classified_loop(
     ctx: runner.Context, tmp_path: pathlib.Path
 ) -> None:
