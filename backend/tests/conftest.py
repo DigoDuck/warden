@@ -79,3 +79,8 @@ def keys() -> KeyPair:
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public_key = private_key.public_key()
     return KeyPair(private_key=private_key, public_key=public_key, kid=_kid_for(public_key))
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Skeleton: the hook exists but pins nothing yet.
+    get_settings.cache_clear()

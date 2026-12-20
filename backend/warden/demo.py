@@ -54,7 +54,7 @@ def build_provider(kind: str) -> ModelProvider:
 
     from warden.providers.anthropic import AnthropicProvider
 
-    api_key = get_settings().anthropic_api_key
+    api_key = get_settings().anthropic_api_key.get_secret_value()
     if not api_key:
         raise SystemExit(
             "ANTHROPIC_API_KEY is not set. Put it in the .env file at the repository root, "

@@ -1,4 +1,6 @@
+from decimal import Decimal
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,9 +20,20 @@ class Settings(BaseSettings):
     # comment there for why it is not 5432.
     database_url: str = "postgresql+asyncpg://warden:warden@localhost:5434/warden"
 
-    # Read from the .env file rather than the process environment so that a run cannot
-    # pick up a key by accident. Empty means the demo refuses to call the real API.
-    anthropic_api_key: str = ""
+    # Which provider every process that can spend money runs with (worker, demo, coding evals).
+    # "fake" is the default so that nothing spends unless someone writes WARDEN_PROVIDER=anthropic.
+    # The prefix is deliberate: a bare `PROVIDER` is already a Makefile variable.
+    warden_provider: Literal["fake", "anthropic"] = "fake"
+    # Default model of the real provider; same value as providers/anthropic.py::DEFAULT_MODEL.
+    warden_model: str = "claude-opus-5-5"
+    # Global spend cap over a rolling 24 hours (see core/spend.py). 0 is a kill switch: claim
+    # nothing at all. Read once per process, so changing it means restarting api and worker.
+    warden_daily_spend_cap_usd: Decimal = Decimal("2.00")
+
+    # Environment variables win over the .env file; Compose passes this one to the worker as an
+    # environment variable. SecretStr so that a stray print or log line shows "**********".
+    # Empty means the real provider refuses to start (providers/factory.py).
+    anthropic_api_key: SecretStr = SecretStr("")
 
     # The private key never lives in the repository (see .gitignore's `.keys/` and `*.pem`).
     # Relative paths resolve against the repository root, not the process's cwd, in

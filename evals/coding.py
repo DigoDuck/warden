@@ -403,7 +403,7 @@ def provider_factories(
     from anthropic import AsyncAnthropic
     from warden.providers.anthropic import AnthropicProvider
 
-    api_key = get_settings().anthropic_api_key
+    api_key = get_settings().anthropic_api_key.get_secret_value()
     if not api_key:
         # Same failure as demo.py, and the same rule: never fall back to something else.
         raise SystemExit(
