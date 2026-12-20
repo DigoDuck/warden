@@ -121,6 +121,7 @@ def test_the_worker_announces_its_provider(keys: KeyPair, tmp_path: pathlib.Path
         "DATABASE_URL": _closed_port_url(),
         "JWT_PRIVATE_KEY_PATH": str(_write_key(keys, tmp_path)),
         "WARDEN_PROVIDER": "fake",
+        "WARDEN_DAILY_SPEND_CAP_USD": "3.50",
         "PYTHONUNBUFFERED": "1",
     }
     proc = subprocess.Popen(
@@ -145,6 +146,7 @@ def test_the_worker_announces_its_provider(keys: KeyPair, tmp_path: pathlib.Path
                 break
         assert "waiting for tasks" in line, f"never announced; last line: {line!r}"
         assert "provider=fake" in line
+        assert "spend cap US$ 3.50" in line
     finally:
         watchdog.cancel()
         proc.kill()
