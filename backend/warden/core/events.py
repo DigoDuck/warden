@@ -178,6 +178,7 @@ async def add_model_call(
         tokens_in=completion.usage.input_tokens,
         tokens_out=completion.usage.output_tokens,
         cost_usd=cost_usd(completion.model, completion.usage),
+        latency_ms=latency_ms,
         error=completion.refusal.explanation if completion.refusal else None,
     )
     session.add(row)
@@ -194,9 +195,7 @@ async def record_model_call(
     latency_ms: int,
 ) -> Decimal:
     """`add_model_call`, returning only what it cost (what the agent loop bills against)."""
-    row = await add_model_call(
-        session, task_id, completion, purpose=purpose, latency_ms=latency_ms
-    )
+    row = await add_model_call(session, task_id, completion, purpose=purpose, latency_ms=latency_ms)
     return row.cost_usd
 
 

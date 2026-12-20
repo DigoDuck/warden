@@ -46,20 +46,24 @@ async def test_existing_calls_are_dated_by_their_task(
     user_id, task_id, call_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     async with engine.begin() as conn:
         await conn.execute(
-            text("INSERT INTO users (id, email, password_hash, role) VALUES (:u, :e, 'x', 'submitter')"),
+            text(
+                "INSERT INTO users (id, email, password_hash, role) "
+                "VALUES (:u, :e, 'x', 'submitter')"
+            ),
             {"u": user_id, "e": f"{user_id}@warden.test"},
         )
         await conn.execute(
             text(
-                "INSERT INTO tasks (id, idempotency_key, user_id, spec, status, budget, spent, state, "
-                "started_at) VALUES (:t, :k, :u, 'old task', 'SUCCEEDED', '{}', '{}', '{}', "
+                "INSERT INTO tasks (id, idempotency_key, user_id, spec, status, budget, spent, "
+                "state, started_at) VALUES (:t, :k, :u, 'old task', 'SUCCEEDED', '{}', '{}', '{}', "
                 "now() - interval '3 days')"
             ),
             {"t": task_id, "k": str(task_id), "u": user_id},
         )
         await conn.execute(
             text(
-                "INSERT INTO model_calls (id, task_id, provider, model, purpose, tokens_in, tokens_out, cost_usd, retries) "
+                "INSERT INTO model_calls (id, task_id, provider, model, purpose, "
+                "tokens_in, tokens_out, cost_usd, retries) "
                 "VALUES (:c, :t, 'fake', 'fake-model', 'agent', 0, 0, 0, 0)"
             ),
             {"c": call_id, "t": task_id},
@@ -79,7 +83,8 @@ async def test_existing_calls_are_dated_by_their_task(
         new_id = uuid.uuid4()
         await conn.execute(
             text(
-                "INSERT INTO model_calls (id, task_id, provider, model, purpose, tokens_in, tokens_out, cost_usd, retries) "
+                "INSERT INTO model_calls (id, task_id, provider, model, purpose, "
+                "tokens_in, tokens_out, cost_usd, retries) "
                 "VALUES (:c, :t, 'fake', 'fake-model', 'agent', 0, 0, 0, 0)"
             ),
             {"c": new_id, "t": task_id},
@@ -111,7 +116,9 @@ async def test_the_migration_downgrades_cleanly(scratch: tuple[Config, AsyncEngi
         ).all()
         indexes = (
             await conn.scalars(
-                text("SELECT indexname FROM pg_indexes WHERE indexname = 'ix_model_calls_created_at'")
+                text(
+                    "SELECT indexname FROM pg_indexes WHERE indexname = 'ix_model_calls_created_at'"
+                )
             )
         ).all()
     assert "created_at" not in columns

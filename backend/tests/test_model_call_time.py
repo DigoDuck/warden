@@ -62,7 +62,11 @@ class _SlowProvider:
         self._inner = FakeProvider(list(steps))
 
     async def generate(
-        self, messages: Sequence[Message], *, tools: Sequence[ToolSchema] | None = None, **kwargs: Any
+        self,
+        messages: Sequence[Message],
+        *,
+        tools: Sequence[ToolSchema] | None = None,
+        **kwargs: Any,
     ) -> Completion:
         await asyncio.sleep(0.05)
         return await self._inner.generate(messages, tools=tools, **kwargs)
@@ -83,9 +87,7 @@ async def test_every_model_call_records_how_long_the_provider_took(
     session: AsyncSession, keys: KeyPair, tmp_path: pathlib.Path
 ) -> None:
     task = await _a_task(session)
-    plan_step = ScriptStep(
-        tool_calls=[ProviderToolCall(id="p", name=PLAN_TOOL, arguments=PLAN)]
-    )
+    plan_step = ScriptStep(tool_calls=[ProviderToolCall(id="p", name=PLAN_TOOL, arguments=PLAN)])
     slow = _SlowProvider([plan_step, _finish(), _verdict_step()])
 
     await run_task(
@@ -126,7 +128,8 @@ async def test_a_negative_latency_is_refused_by_the_database(session: AsyncSessi
     with pytest.raises(IntegrityError, match="ck_model_calls_latency_ms_nonnegative"):
         await session.execute(
             text(
-                "INSERT INTO model_calls (id, task_id, provider, model, purpose, tokens_in, tokens_out, cost_usd, retries, latency_ms) "
+                "INSERT INTO model_calls (id, task_id, provider, model, purpose, "
+                "tokens_in, tokens_out, cost_usd, retries, latency_ms) "
                 "VALUES (:id, :task, 'fake', 'fake-model', 'agent', 0, 0, 0, 0, -1)"
             ),
             {"id": uuid.uuid4(), "task": task.id},
