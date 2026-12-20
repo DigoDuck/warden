@@ -25,7 +25,7 @@ from warden import audit, identity
 from warden.api.app import create_app
 from warden.core import events, queue
 from warden.identity.jwt import ALGORITHM, KeyPair
-from warden.models import AuditLog, Evidence, Task, TaskEvent, User
+from warden.models import AuditLog, Evidence, ModelCall, Task, TaskEvent, User
 from warden.providers.base import Completion, Usage
 
 
@@ -558,6 +558,129 @@ async def test_another_users_evidence_is_404(
     )
     response = await client.get(f"/tasks/{task_id}/evidence", headers=_auth(stranger))
     assert response.status_code == 404
+
+
+# --- POST /tasks while the spend cap is reached ----------------------------------------------
+
+CAP = Decimal("1.00")
+CAPPED_DETAIL = "spend cap for the last 24 hours reached; the task was not created"
+
+
+@pytest.fixture
+async def capped_client(
+    session_factory: async_sessionmaker[AsyncSession], keys: KeyPair
+) -> AsyncIterator[AsyncClient]:
+    app = create_app(session_factory=session_factory, keys=keys, daily_spend_cap_usd=CAP)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        yield ac
+
+
+async def _spend(session_factory: async_sessionmaker[AsyncSession], usd: Decimal) -> None:
+    """Commit a real priced model_calls row, on a task of another user, dated now()."""
+    async with session_factory() as session:
+        owner = await _user(session_factory)
+        task = Task(
+            user_id=owner.id,
+            spec="spent",
+            idempotency_key=str(uuid.uuid4()),
+            status="SUCCEEDED",
+        )
+        session.add(task)
+        await session.flush()
+        session.add(
+            ModelCall(
+                task_id=task.id,
+                provider="anthropic",
+                model="claude-opus-5-5",
+                purpose="agent",
+                cost_usd=usd,
+                latency_ms=0,
+            )
+        )
+        await session.commit()
+
+
+async def _rows_for_key(
+    session_factory: async_sessionmaker[AsyncSession], key: str
+) -> tuple[int, int]:
+    async with session_factory() as session:
+        tasks = await session.scalar(
+            select(func.count()).select_from(Task).where(Task.idempotency_key == key)
+        )
+        audits = await session.scalar(
+            select(func.count()).select_from(AuditLog).where(AuditLog.action == "task.submitted")
+        )
+        return int(tasks or 0), int(audits or 0)
+
+
+async def test_a_new_submission_is_refused_with_429_while_the_spend_cap_is_reached(
+    capped_client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    keys: KeyPair,
+) -> None:
+    token = await _user_token(session_factory, keys, await _user(session_factory), ["tasks:write"])
+    await _spend(session_factory, CAP)
+    key = str(uuid.uuid4())
+
+    response = await capped_client.post(
+        "/tasks", json={"spec": "x"}, headers={**_auth(token), "Idempotency-Key": key}
+    )
+
+    assert response.status_code == 429
+    assert response.json() == {"detail": CAPPED_DETAIL}
+    # The refusal rolled the enqueue back: no task row and no task.submitted audit row.
+    assert await _rows_for_key(session_factory, key) == (0, 0)
+
+
+async def test_a_submission_under_the_spend_cap_is_accepted(
+    capped_client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    keys: KeyPair,
+) -> None:
+    token = await _user_token(session_factory, keys, await _user(session_factory), ["tasks:write"])
+    await _spend(session_factory, CAP - Decimal("0.01"))
+
+    response = await capped_client.post(
+        "/tasks",
+        json={"spec": "x"},
+        headers={**_auth(token), "Idempotency-Key": str(uuid.uuid4())},
+    )
+
+    assert response.status_code == 201
+
+
+async def test_replaying_a_submitted_key_is_not_refused_by_the_spend_cap(
+    capped_client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    keys: KeyPair,
+) -> None:
+    token = await _user_token(session_factory, keys, await _user(session_factory), ["tasks:write"])
+    headers = {**_auth(token), "Idempotency-Key": str(uuid.uuid4())}
+    first = await capped_client.post("/tasks", json={"spec": "x"}, headers=headers)
+    assert first.status_code == 201
+
+    await _spend(session_factory, CAP)
+    replay = await capped_client.post("/tasks", json={"spec": "x"}, headers=headers)
+
+    assert replay.status_code == 200
+    assert replay.json()["id"] == first.json()["id"]
+
+
+async def test_an_app_without_a_cap_ignores_spend(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    keys: KeyPair,
+) -> None:
+    token = await _user_token(session_factory, keys, await _user(session_factory), ["tasks:write"])
+    await _spend(session_factory, Decimal("999999"))
+
+    response = await client.post(
+        "/tasks",
+        json={"spec": "x"},
+        headers={**_auth(token), "Idempotency-Key": str(uuid.uuid4())},
+    )
+
+    assert response.status_code == 201
 
 
 # --- POST /tasks/{id}/cancel ------------------------------------------------------------------
