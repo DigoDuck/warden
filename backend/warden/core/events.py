@@ -199,18 +199,36 @@ async def add_failed_model_call(
     purpose: str,
     latency_ms: int,
 ) -> ModelCall:
-    """Skeleton: builds the row and returns it without adding it. Replaced in the GREEN commit."""
-    return ModelCall(
+    """A call that failed (ADR-035). Flushed, not committed: the loop's terminal checkpoint
+    commits it with `model.failed` and `task.finished`, so a failed call is on record or not at
+    all, never half.
+
+    A row exists even though there is no Completion, because it is the table every cost and
+    latency number comes from. A call that took 600 s, or whose response arrived but could not
+    be mapped, must be visible there. The tokens and the price come from `error.usage`, which
+    only a response that really arrived carries (that call was billed); every other failure
+    costs 0 here, which is the best that can be recorded without a response (ADR-035 residual
+    risk: a timeout may still be billed). `error` is redacted: it is the provider's text.
+    """
+    cost = Decimal(0)
+    if error.usage is not None:
+        # Same price rule as any call (D7): the response's model when priced, else the requested
+        # one. A response that named no model leaves only the requested one.
+        cost = cost_usd(billed_model(error.response_model or error.model, error.model), error.usage)
+    row = ModelCall(
         task_id=task_id,
         provider=error.provider,
         model=error.response_model or error.model,
         purpose=purpose,
-        tokens_in=0,
-        tokens_out=0,
-        cost_usd=Decimal(0),
+        tokens_in=error.usage.input_tokens if error.usage else 0,
+        tokens_out=error.usage.output_tokens if error.usage else 0,
+        cost_usd=cost,
         latency_ms=latency_ms,
-        error=str(error),
+        error=broker.redact(str(error)),
     )
+    session.add(row)
+    await session.flush()
+    return row
 
 
 async def record_model_call(

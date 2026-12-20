@@ -131,9 +131,10 @@ async def test_a_real_worker_survives_a_provider_error_and_runs_the_next_task(
         user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="worker")
         session.add(user)
         await session.flush()
+        user_id = user.id
         task_a = await queue.enqueue(
             session,
-            user_id=user.id,
+            user_id=user_id,
             spec="provider error probe A",
             idempotency_key=str(uuid.uuid4()),
         )
@@ -176,7 +177,7 @@ async def test_a_real_worker_survives_a_provider_error_and_runs_the_next_task(
 
             task_b = await queue.enqueue(
                 session,
-                user_id=user.id,
+                user_id=user_id,
                 spec="provider error probe B",
                 idempotency_key=str(uuid.uuid4()),
             )
