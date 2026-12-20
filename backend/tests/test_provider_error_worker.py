@@ -70,29 +70,33 @@ async def _status(session: AsyncSession, task_id: uuid.UUID) -> str:
     return status
 
 
+def _read_log(log: pathlib.Path) -> str:
+    return log.read_text(encoding="utf-8", errors="replace")
+
+
 async def _wait_until(
     session: AsyncSession,
     proc: subprocess.Popen[bytes],
+    log: pathlib.Path,
     task_id: uuid.UUID,
     done: frozenset[str],
     seconds: float,
 ) -> str:
-    deadline = asyncio.get_event_loop().time() + seconds
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
     status = await _status(session, task_id)
-    while status not in done and asyncio.get_event_loop().time() < deadline:
+    while status not in done and loop.time() < deadline:
         assert proc.poll() is None, (
-            f"the worker process exited ({proc.returncode}) while task {task_id} was {status}"
+            f"the worker process exited ({proc.returncode}) while task {task_id} was {status}:\n"
+            f"{_read_log(log)}"
         )
         await asyncio.sleep(0.3)
         status = await _status(session, task_id)
     exited = proc.poll() is not None
     if status not in done and not exited:
         proc.kill()  # the worker's own output is the only clue to what it was doing
-    output = (
-        proc.communicate(timeout=30)[0].decode("utf-8", errors="replace")
-        if status not in done
-        else ""
-    )
+        proc.wait(timeout=30)
+    output = _read_log(log) if status not in done else ""
     assert status in done, (
         f"task {task_id} is {status} after {seconds}s; the worker "
         f"{'had exited' if exited else 'was still alive'}:\n{output}"
@@ -164,16 +168,22 @@ async def test_a_real_worker_survives_a_provider_error_and_runs_the_next_task(
 
         client = docker_sdk.from_env()
         b_id: uuid.UUID | None = None
+        # The worker's output goes to a file, not a pipe. A pipe nobody reads holds 4096 bytes on
+        # Windows, and the worker's final chained traceback is about 4.6 KB: the process would
+        # block forever while printing it and look like a zombie instead of showing the crash.
+        log_path = tmp_path / "worker.log"
+        log_file = log_path.open("wb")
         proc = subprocess.Popen(  # noqa: ASYNC220
             [sys.executable, "-m", "warden.core.worker"],
             cwd=str(BACKEND_DIR),
             env=env,
-            stdout=subprocess.PIPE,
+            stdout=log_file,
             stderr=subprocess.STDOUT,
         )
         try:
             terminal = frozenset({"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED"})
-            assert await _wait_until(session, proc, a_id, frozenset({"FAILED"}), 60) == "FAILED"
+            failed = frozenset({"FAILED"})
+            assert await _wait_until(session, proc, log_path, a_id, failed, 60) == "FAILED"
 
             task_b = await queue.enqueue(
                 session,
@@ -183,7 +193,7 @@ async def test_a_real_worker_survives_a_provider_error_and_runs_the_next_task(
             )
             await session.commit()
             b_id = task_b.id
-            await _wait_until(session, proc, b_id, terminal, 240)
+            await _wait_until(session, proc, log_path, b_id, terminal, 240)
 
             # A's lease is expired on purpose: if anything could still run A, it would now.
             await queue.expire_lease_now(session, a_id)
@@ -229,7 +239,9 @@ async def test_a_real_worker_survives_a_provider_error_and_runs_the_next_task(
             await session.rollback()
 
             proc.terminate()
-            output = proc.communicate(timeout=60)[0].decode("utf-8", errors="replace")
+            proc.wait(timeout=60)
+            log_file.close()
+            output = _read_log(log_path)
             assert "Traceback" not in output, output
 
             for task_id in (a_id, b_id):
@@ -244,6 +256,7 @@ async def test_a_real_worker_survives_a_provider_error_and_runs_the_next_task(
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=15)
+            log_file.close()
             for task_id in filter(None, (a_id, b_id)):
                 for stray in client.containers.list(
                     all=True, filters={"label": f"warden.task={task_id}"}
