@@ -7,6 +7,7 @@ the bookkeeping: one `model_calls` row and one `model.failed` event for the fail
 terminal path every other FAILED uses, and a task that nothing ever claims again.
 """
 
+import json
 import pathlib
 import uuid
 from collections.abc import AsyncIterator
@@ -17,6 +18,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tests import fake_secrets
 from tests.anthropic_stub import (
     STUB_MODEL,
     AnthropicStub,
@@ -182,6 +184,41 @@ async def test_a_failed_agent_call_ends_the_task_failed_with_the_reason(
     assert len(audit) == 1
     assert audit[0].details["reason"] == result.reason
     assert len(stub.requests) == 2
+
+
+async def test_a_secret_in_a_provider_error_never_reaches_a_row(
+    session: AsyncSession, keys: KeyPair, tmp_path: pathlib.Path
+) -> None:
+    # The provider's text is untrusted and `audit_log` is append-only (UPDATE and DELETE are
+    # revoked), so a secret that got in could never be removed. Two redactions guard it: the one
+    # in `provider_failure_reason` (reason, event, audit) and the one in `add_failed_model_call`
+    # (`model_calls.error`). Both secrets fit inside the 300-character detail on purpose.
+    secrets = [fake_secrets.anthropic_key(), fake_secrets.github_pat()]
+    task = await _claimed_task(session)
+    stub = AnthropicStub(
+        [
+            _plan(),
+            error_reply(400, "invalid_request_error", f"echoed {secrets[0]} and {secrets[1]}"),
+        ]
+    )
+
+    result = await _run(session, keys, tmp_path, task, stub)
+
+    assert result.status == "FAILED"
+    assert result.reason is not None
+    assert "[redacted]" in result.reason
+    events = await read_events(session, task.id)
+    finished = next(e for e in events if e.type == "task.finished")
+    failed = next(e for e in events if e.type == "model.failed")
+    audit = list(await session.scalars(select(AuditLog).where(AuditLog.target_id == str(task.id))))
+    assert audit
+    errors = [row.error or "" for row in await _calls(session, task)]
+    for secret in secrets:
+        assert secret not in result.reason
+        assert secret not in finished.payload["reason"]
+        assert all(secret not in json.dumps(entry.details) for entry in audit)
+        assert all(secret not in error for error in errors)
+        assert secret not in json.dumps(failed.payload)
 
 
 async def test_a_failed_planner_call_ends_the_task_before_any_iteration(
