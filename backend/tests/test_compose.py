@@ -74,9 +74,10 @@ def test_compose_defaults_match_the_settings_defaults(
     fields = Settings.model_fields
     assert defaults["WARDEN_PROVIDER"] == fields["warden_provider"].default
     assert defaults["WARDEN_MODEL"] == fields["warden_model"].default
-    assert Decimal(defaults["WARDEN_DAILY_SPEND_CAP_USD"]) == fields[
-        "warden_daily_spend_cap_usd"
-    ].default
+    assert (
+        Decimal(defaults["WARDEN_DAILY_SPEND_CAP_USD"])
+        == fields["warden_daily_spend_cap_usd"].default
+    )
 
 
 def test_env_files_never_enter_a_build_context() -> None:
