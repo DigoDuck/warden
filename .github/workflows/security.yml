@@ -7,22 +7,42 @@ on:
   pull_request:
   push:
     branches: [main]
+  # A new advisory against dependencies that did not change is only seen by pip-audit and
+  # npm audit when they run. Without a schedule that happens on the next unrelated PR, which
+  # then goes red for something it did not cause. A weekly run on the default branch surfaces
+  # it on its own. workflow_dispatch lets the same checks be re-run by hand.
+  schedule:
+    - cron: "43 5 * * 1"
+  workflow_dispatch:
 
 # Least privilege: every job only reads the repository. Nothing here comments on PRs or
 # uploads to the Security tab (CodeQL does that in its own workflow, with its own grant).
 permissions:
   contents: read
 
-# A newer push to the same ref makes the older run's result irrelevant.
+# A newer push to the same PR makes the older run's result irrelevant, so PR runs are
+# cancelled. Runs on main are never cancelled: two quick merges must each leave a result,
+# otherwise the first main commit would have no security verdict at all.
 concurrency:
   group: security-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Secrets in the whole git history, not only in the PR diff: a key committed and then
   # deleted is still a leaked key. Runs the CLI instead of gitleaks-action because the action
   # scans only the commit range of the event, and (per its README) needs a license key for
   # organization accounts. The binary is pinned by version and verified against a SHA-256.
+  #
+  # Manual bumps (Dependabot tracks none of these): GITLEAKS_VERSION and GITLEAKS_SHA256 below,
+  # and the `uvx pip-audit@...` and `uvx semgrep@...` versions in the jobs further down. Those
+  # two resolve their own transitive dependencies on every run, without hashes: the trade-off
+  # for not vendoring a lock for CI tooling. To bump gitleaks, read the new version's
+  # gitleaks_<version>_checksums.txt from its GitHub release page and copy the line for
+  # gitleaks_<version>_linux_x64.tar.gz; never take the hash from the same download it checks.
+  #
+  # Scope: `--log-opts=--all` scans every ref that the full checkout fetched, so a leak on any
+  # branch of this repository fails every run, including PRs from forks that cannot fix it.
+  # That is intended for a public solo repository: a secret on any branch is already public.
   gitleaks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
