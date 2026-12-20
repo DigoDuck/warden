@@ -128,7 +128,7 @@ async def test_the_migration_downgrades_cleanly(scratch: tuple[Config, AsyncEngi
 
 
 async def test_running_migrations_does_not_silence_loggers_that_already_exist(
-    scratch: tuple[Config, AsyncEngine], caplog: pytest.LogCaptureFixture
+    scratch: tuple[Config, AsyncEngine],
 ) -> None:
     """env.py calls logging.fileConfig. Its default disables every logger created before it
     ran, and the eval runner and the tests migrate in process after the application's loggers
@@ -139,6 +139,18 @@ async def test_running_migrations_does_not_silence_loggers_that_already_exist(
     await asyncio.to_thread(command.upgrade, cfg, "head")
 
     assert log.disabled is False
-    with caplog.at_level(logging.WARNING, logger=log.name):
+    # Own handler on the logger itself: fileConfig also replaces the root's handlers, caplog's
+    # included, so caplog would see nothing whatever happened to the logger.
+    seen: list[str] = []
+
+    class _Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(record.getMessage())
+
+    handler = _Collect()
+    log.addHandler(handler)
+    try:
         log.warning("still audible")
-    assert [r.getMessage() for r in caplog.records if r.name == log.name] == ["still audible"]
+    finally:
+        log.removeHandler(handler)
+    assert seen == ["still audible"]
