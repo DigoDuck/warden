@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from warden import telemetry
 from warden.config import get_settings
-from warden.core import cancel, events, queue
+from warden.core import cancel, events, queue, spend
 from warden.core.loop import Budget, RunResult, run_task
 from warden.core.replay import ResumeState, rebuild
 from warden.db import make_engine, make_session_factory
@@ -384,7 +384,20 @@ class Worker:
         self._stopping = asyncio.Event()
 
     def _note_cap(self, capped: bool, spent: Decimal | None) -> None:
-        pass
+        """Say so once when the worker enters the capped state and once when it leaves it.
+
+        Only on a transition: run_forever polls every second, and a line per poll would bury
+        the log. This is where the user learns why queued tasks are not starting.
+        """
+        cap = self._daily_spend_cap_usd
+        if capped and not self._capped:
+            print(
+                f"worker {self.id}: spend cap reached (US$ {spent} of US$ {cap} in the last "
+                "24 h); not claiming"
+            )
+        elif not capped and self._capped:
+            print(f"worker {self.id}: spend back under the cap; claiming again")
+        self._capped = capped
 
     def stop(self) -> None:
         """Ask the worker to finish the current task and then exit."""
@@ -399,10 +412,25 @@ class Worker:
         """
         try:
             async with self._sessions() as session:
-                task = await queue.claim(session, self.id, lease_seconds=self._lease_seconds)
+                task = await queue.claim(
+                    session,
+                    self.id,
+                    lease_seconds=self._lease_seconds,
+                    daily_spend_cap_usd=self._daily_spend_cap_usd,
+                )
+                spent: Decimal | None = None
+                # claim returns None both for an empty queue and for a capped one. Reading the
+                # total again (same session, same window SQL) tells them apart for the log.
+                if task is None and self._daily_spend_cap_usd is not None:
+                    spent = await spend.spent_in_window(session)
                 await session.commit()
         except _TRANSIENT_DB_ERRORS:
             return None
+        if self._daily_spend_cap_usd is not None:
+            # A claim that returned a task counts as "not capped".
+            self._note_cap(
+                spent is not None and spend.cap_reached(spent, self._daily_spend_cap_usd), spent
+            )
         if task is None:
             return None
         task_id = task.id
@@ -555,7 +583,14 @@ async def main() -> int:  # pragma: no cover - process entry point
     engine = make_engine(settings.database_url)
     sessions = make_session_factory(engine)
 
-    worker = Worker(sessions, provider_factory, load_policy(args.policy), WORKSPACE, keys)
+    worker = Worker(
+        sessions,
+        provider_factory,
+        load_policy(args.policy),
+        WORKSPACE,
+        keys,
+        daily_spend_cap_usd=settings.warden_daily_spend_cap_usd,
+    )
 
     loop = asyncio.get_running_loop()
     for signame in ("SIGINT", "SIGTERM"):
@@ -567,7 +602,10 @@ async def main() -> int:  # pragma: no cover - process entry point
         if settings.warden_provider == "fake"
         else f"{settings.warden_provider} model={settings.warden_model}"
     )
-    print(f"worker {worker.id} waiting for tasks (provider={provider_note})")
+    print(
+        f"worker {worker.id} waiting for tasks (provider={provider_note}, "
+        f"spend cap US$ {settings.warden_daily_spend_cap_usd} per 24 h)"
+    )
     try:
         await worker.run_forever()
     except KeyboardInterrupt:

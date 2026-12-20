@@ -11,6 +11,9 @@ Two mechanisms carry the whole design:
   on the other. Without it the queue serialises and a second worker buys nothing.
 - A lease with a heartbeat is what tells a dead worker apart from a slow one. A worker that
   dies holds its task only until the lease expires; a worker that is alive keeps extending.
+
+`claim` is also where the global spend cap bites (`core/spend.py`): every worker passes through
+it, so one check there holds back queued, re-queued and expired-lease tasks alike.
 """
 
 from decimal import Decimal
@@ -20,6 +23,7 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from warden.core import spend
 from warden.models import Task
 
 DEFAULT_LEASE_SECONDS = 60
@@ -125,7 +129,18 @@ async def claim(
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
     daily_spend_cap_usd: Decimal | None = None,
 ) -> Task | None:
-    """Take ownership of one runnable task, or return None if there is nothing to take."""
+    """Take ownership of one runnable task, or return None if there is nothing to take.
+
+    `daily_spend_cap_usd=None` means no cap: only the capability evals and tests pass it; the
+    worker's `main` always passes Settings' value. A capped claim is refused BEFORE a row is
+    chosen, so it locks nothing and changes nothing. The check is not atomic with the UPDATE
+    below, on purpose: two workers reading the same total is the concurrency the ADR's
+    worst-case bound already counts, and atomicity would buy nothing.
+    """
+    if daily_spend_cap_usd is not None and spend.cap_reached(
+        await spend.spent_in_window(session), daily_spend_cap_usd
+    ):
+        return None
     claimed_id = await session.scalar(
         _CLAIM, {"worker_id": worker_id, "lease_seconds": lease_seconds}
     )
