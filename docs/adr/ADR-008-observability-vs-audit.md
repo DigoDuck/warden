@@ -31,7 +31,7 @@ usado para fazer.
 
 | | Auditoria | Log de eventos | Telemetria |
 |---|---|---|---|
-| Tabela ou destino | `audit_log` | `task_events` | traces (OTLP para o Jaeger), depois logs e métricas |
+| Tabela ou destino | `audit_log` | `task_events` | traces (OTLP para o Jaeger), depois logs |
 | Código | `audit/log.py` | `core/events.py`, `core/replay.py` | `telemetry/` (PR #38) |
 | Pergunta que responde | quem fez o quê, e dá para provar que ninguém reescreveu? | o que aconteceu nesta tarefa, em que ordem, para reconstruí-la? | por que está lento ou quebrado? onde foi o tempo? |
 | Quem lê | revisor, segurança, o endpoint `/audit/verify` | o replay (código), o Timeline da UI | quem depura |
@@ -77,7 +77,7 @@ antes disso. Na `main`, `broker.redact` conhece o valor configurado do token do 
 acrescenta o reconhecimento da forma de tokens (GitHub, `sk-...`, AWS, JWT, chave PEM), que é uma
 heurística com teto conhecido. A defesa não depende só dela: o modelo nunca vê credencial (ADR-006).
 
-### 3. Telemetria: a lente (traces, depois logs e métricas)
+### 3. Telemetria: a lente (traces, depois logs)
 
 Hoje, na `main`, não existe código de telemetria. O que se sabe do desenho vem do PR #38
 (`.worktrees/tracing`, `backend/warden/telemetry/tracing.py`, ADR-033 naquele branch):

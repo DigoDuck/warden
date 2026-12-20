@@ -4,8 +4,7 @@
 
 > Esta ADR foi escrita depois do fato. A decisão é da semana 1 e está nas "Decisões fechadas"
 > do `CLAUDE.md` e no briefing (§11, §16, §34); o que muda aqui é que o raciocínio, o custo real
-> e as consequências ficam registrados com o código que existe hoje. O que se sabia na época e o
-> que só ficou claro depois estão separados em cada seção.
+> e as consequências ficam registrados com o código que existe hoje.
 
 ## Contexto
 
@@ -27,8 +26,8 @@ produto vivem. Três propriedades dependem de um controle fino sobre ele:
    seguinte, inclusive os de thinking, que carregam assinatura própria.
 
 Três fatos pesaram na época (briefing §11 e §16): o projeto é de um dev solo, em 12 semanas; o
-objetivo declarado inclui entender checkpoint e resume por dentro ("o conceito primeiro, a
-biblioteca quando ela remove trabalho braçal, nunca quando esconde a lógica que se quer
+objetivo declarado inclui entender checkpoint e resume por dentro ("entender o conceito primeiro,
+adotar a biblioteca quando ela remove trabalho braçal, nunca quando esconde a lógica que você quer
 aprender"); e o briefing já estimava o custo em "1 a 2 semanas".
 
 ## Decisão
@@ -77,13 +76,13 @@ medido, e a decisão não depende disso.
 **Claude Agent SDK como único runtime.** Recusada para o núcleo, mantida como adapter opcional:
 o briefing (§11, §16) prevê um `ClaudeAgentSDKRuntime` como segundo runtime para comparar
 "runtime próprio × runtime de fornecedor", e o plano de finalização o deixa fora de escopo.
-Escolher um runtime de fornecedor no núcleo tiraria do projeto o controle sobre os pontos de
-commit e sobre onde a policy decide cada chamada.
+O raciocínio na época era que um runtime de fornecedor no núcleo reduziria o controle sobre os
+pontos de commit e sobre onde a policy decide cada chamada; isso não foi verificado contra o SDK.
 
-**Loop mínimo sem durabilidade, durabilidade depois.** Recusada: a ADR-019 existe porque o
-primeiro desenho, uma transação por tarefa, fazia a promessa de resume ser falsa e um teste
-verde escondia isso. Não há como acrescentar durabilidade por cima de um laço que não foi
-pensado em passos.
+**Loop mínimo sem durabilidade, durabilidade depois.** Recusada na época por princípio.
+A ADR-019, escrita depois (2026-09-20), mostrou o custo: a primeira versão, uma transação por
+tarefa, tornava o resume falso e um teste verde escondia isso, e corrigir exigiu redesenhar os
+pontos de commit do laço.
 
 ## Consequências
 
