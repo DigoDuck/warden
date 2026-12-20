@@ -220,8 +220,9 @@ class FakeProvider:
         if step.delay_seconds:
             await asyncio.sleep(step.delay_seconds)
         if step.error is not None:
-            # After the delay, like a real call that hangs and then fails; the cursor has
-            # already moved, so a resumed script does not replay the failure.
+            # After the delay, like a real call that hangs and then fails. In cursor mode the
+            # cursor has already moved, like any answered step; a task that ends this way is
+            # FAILED and never resumed.
             raise ProviderError(
                 provider=self.name,
                 model=model or self._model,

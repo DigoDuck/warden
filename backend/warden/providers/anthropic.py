@@ -159,7 +159,7 @@ class AnthropicProvider:
     def __init__(self, client: AsyncAnthropic | None = None, *, model: str = DEFAULT_MODEL) -> None:
         # The client is injected so tests never construct one and never need a key. A bare
         # AsyncAnthropic() resolves credentials from the environment on its own.
-        self._client = client or AsyncAnthropic()
+        self._client = client or AsyncAnthropic(max_retries=ANTHROPIC_MAX_RETRIES)
         self._model = model
 
     async def generate(
@@ -180,12 +180,14 @@ class AnthropicProvider:
         # block, which an agent loop cannot see.)
         requested = model or self._model
         #
-        # Error translation (ADR-035). Everything the SDK raises derives from AnthropicError, and
-        # it only raises after its own retries (ANTHROPIC_MAX_RETRIES) ran out or the status is
-        # not retryable, so a ProviderError means "this call is over", never "try again". core/
-        # catches the neutral type and never imports the SDK, so the OpenAI-compatible adapter
-        # can raise the same one. `detail` is the API's message, which is untrusted text and is
-        # bounded by ProviderError itself.
+        # Error translation (ADR-035). Everything the SDK raises once a request is under way
+        # derives from AnthropicError. Argument checks that fail before any request (for example
+        # the non-streaming max_tokens limit) raise ValueError or TypeError, cost nothing, and are
+        # left to the worker's last-resort guard. The SDK only raises after its own retries
+        # (ANTHROPIC_MAX_RETRIES) ran out or the status is not retryable, so a ProviderError
+        # means "this call is over", never "try again". core/ catches the neutral type and never
+        # imports the SDK, so the OpenAI-compatible adapter can raise the same one. `detail` is
+        # the API's message, which is untrusted text and is bounded by ProviderError itself.
         try:
             response = await self._client.messages.create(
                 model=requested,

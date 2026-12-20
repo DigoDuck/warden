@@ -235,3 +235,12 @@ def test_the_factory_pins_the_sdk_retries() -> None:
 
     assert isinstance(provider, AnthropicProvider)
     assert provider._client.max_retries == ANTHROPIC_MAX_RETRIES == 2
+
+
+def test_a_provider_built_without_a_client_pins_the_sdk_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The one construction path that does not go through the factory (ADR-035 decision 2)."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", fake_secrets.anthropic_key())
+
+    assert AnthropicProvider()._client.max_retries == ANTHROPIC_MAX_RETRIES
