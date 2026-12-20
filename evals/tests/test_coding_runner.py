@@ -591,6 +591,39 @@ async def test_a_task_parked_for_approval_is_an_error_never_a_score(
         client.volumes.get(workspace_volume_name(str(task_id)))
 
 
+@sandbox_test
+@aio
+async def test_a_provider_error_is_reported_not_scored(
+    ctx: runner.Context, tmp_path: pathlib.Path
+) -> None:
+    # Since ADR-035 a provider error ends the task FAILED instead of escaping the worker.
+    # Without run_item telling the two apart, that FAILED would be scored `tests_fail` and
+    # published as a model failure, when no model result exists.
+    item = _scripted_item(
+        _items()["issue-01"],
+        tmp_path,
+        [
+            {
+                "error": {
+                    "type": "OverloadedError",
+                    "status_code": 529,
+                    "message": "scripted overload",
+                }
+            }
+        ],
+    )
+    assert item.fake_script is not None
+
+    result = await coding.run_item(item, ctx, _factory_for(item.fake_script), BUDGET)
+
+    assert result.state == "error"
+    assert result.detail.startswith(
+        "provider error in the agent call: OverloadedError 529"
+    )
+    assert result.failure_category is None
+    assert result.cost_usd == Decimal(0)
+
+
 def test_the_metrics_table_names_the_configured_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
