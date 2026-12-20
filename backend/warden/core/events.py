@@ -20,7 +20,7 @@ from warden.models import Evidence, ModelCall, PolicyDecision, TaskEvent, ToolCa
 from warden.policy.engine import Decision
 from warden.providers.base import Completion
 from warden.providers.base import ToolCall as ProviderToolCall
-from warden.providers.pricing import cost_usd
+from warden.providers.pricing import billed_model, cost_usd
 
 # The week 1 subset of the event types in briefing section 13. Policy, approval and
 # checkpoint events arrive with the modules that emit them.
@@ -177,7 +177,9 @@ async def add_model_call(
         purpose=purpose,
         tokens_in=completion.usage.input_tokens,
         tokens_out=completion.usage.output_tokens,
-        cost_usd=cost_usd(completion.model, completion.usage),
+        cost_usd=cost_usd(
+            billed_model(completion.model, completion.requested_model), completion.usage
+        ),
         latency_ms=latency_ms,
         error=completion.refusal.explanation if completion.refusal else None,
     )

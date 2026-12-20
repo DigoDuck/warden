@@ -139,6 +139,7 @@ def from_anthropic_message(
             block.model_dump(mode="json", exclude_none=True) for block in response.content
         ],
         refusal=refusal,
+        requested_model=requested_model,
         # Present only on a response that came off the wire: the SDK attaches it from the
         # `request-id` header. A response built in a test has no such attribute.
         request_id=getattr(response, "_request_id", None),
@@ -172,12 +173,13 @@ class AnthropicProvider:
         # Claude Opus 5.5 an explicit `disabled` is a 400. (On older models disabling it made
         # the model occasionally write a tool call into visible text instead of a tool_use
         # block, which an agent loop cannot see.)
+        requested = model or self._model
         response = await self._client.messages.create(
-            model=model or self._model,
+            model=requested,
             max_tokens=max_tokens,
             messages=to_anthropic_messages(messages),
             tools=to_anthropic_tools(tools) if tools else omit,
             system=system if system is not None else omit,
             output_config={"effort": DEFAULT_EFFORT},
         )
-        return from_anthropic_message(response)
+        return from_anthropic_message(response, requested_model=requested)

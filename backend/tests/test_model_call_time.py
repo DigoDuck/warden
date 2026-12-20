@@ -8,8 +8,8 @@ constraints are exercised by letting the database refuse a real INSERT/UPDATE.
 import asyncio
 import pathlib
 import uuid
-from decimal import Decimal
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import Any
 
 import pytest

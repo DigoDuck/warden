@@ -206,6 +206,7 @@ class FakeProvider:
         return Completion(
             provider=self.name,
             model=model or self._model,
+            requested_model=model or self._model,
             stop_reason=step.stop_reason,
             text=step.text,
             tool_calls=step.tool_calls,
