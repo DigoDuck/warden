@@ -404,11 +404,11 @@ class Worker:
         self._stopping.set()
 
     async def run_once(self) -> RunResult | None:
-        """Claim one task and run it. None means the queue was empty, or the database was
-        briefly unreachable while claiming (see the `except` below): `run_forever` treats
-        both the same way, an idle poll's worth of backoff before trying again, which is
-        what turns a downed database (seen for real when Docker Desktop restarts) into a
-        worker that keeps polling instead of one that dies.
+        """Claim one task and run it. None means the queue was empty, the spend cap held the
+        claim back, or the database was briefly unreachable while claiming (see the `except`
+        below): `run_forever` treats all of them the same way, an idle poll's worth of backoff
+        before trying again, which is what turns a downed database (seen for real when Docker
+        Desktop restarts) into a worker that keeps polling instead of one that dies.
         """
         try:
             async with self._sessions() as session:

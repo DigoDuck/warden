@@ -113,3 +113,10 @@ def test_env_files_never_enter_a_build_context() -> None:
         assert pattern in lines, f"{pattern} missing from .dockerignore"
     # The last matching line wins, so the exception must come after the exclusions.
     assert lines.index("!**/.env.example") > lines.index("**/.env.*")
+
+
+def test_the_worker_has_no_restart_policy(services: dict[str, dict[str, object]]) -> None:
+    # A provider error ends the worker process with the task still RUNNING, and the next start
+    # repeats the failed (possibly paid, possibly unrecorded) call. A restart policy would turn
+    # that into an unbounded loop the spend cap cannot see (ADR-034).
+    assert "restart" not in services["worker"]

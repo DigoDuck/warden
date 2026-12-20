@@ -97,6 +97,11 @@ services:
 
   # Holds /var/run/docker.sock (ADR-012): it creates the per-task sandbox containers on the
   # host's daemon. Root access to the host by design; the agent never sees the socket.
+  # No `restart:` policy, on purpose: a provider error that survives the SDK's retries is not
+  # caught anywhere in the loop and ends the process, leaving the task RUNNING. The next start
+  # reclaims it and repeats the call that failed, which with the real provider is a paid call
+  # the spend cap may never see (ADR-034). Restart by hand, after reading `docker compose logs
+  # worker`. Do not add a policy until the loop handles provider errors.
   worker:
     <<: *backend
     command: python -m warden.core.worker
