@@ -10,7 +10,8 @@ from evals import runner
 
 
 @pytest.mark.parametrize(
-    "name", ["warden_evals", "warden_evals_coding", "warden_test_security", "_x1", "a" * 63]
+    "name",
+    ["warden_evals", "warden_evals_coding", "warden_test_security", "_x1", "a" * 63],
 )
 def test_a_plain_lowercase_identifier_is_accepted(name: str) -> None:
     assert runner.validated_db_name(name) == name
@@ -33,6 +34,7 @@ def test_anything_else_is_refused(name: str) -> None:
         runner.validated_db_name(name)
 
 
+@pytest.mark.asyncio
 async def test_prepare_database_checks_the_name_before_touching_the_server(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
