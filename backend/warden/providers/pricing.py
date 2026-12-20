@@ -58,6 +58,11 @@ class UnknownModelError(LookupError):
     """
 
 
+def billed_model(response_model: str, requested_model: str | None) -> str:
+    """Skeleton."""
+    return requested_model or response_model
+
+
 def cost_usd(model: str, usage: Usage) -> Decimal:
     try:
         price = PRICES[model]

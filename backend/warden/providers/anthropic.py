@@ -91,7 +91,9 @@ def to_anthropic_tools(tools: Sequence[ToolSchema]) -> list[ToolParam]:
     ]
 
 
-def from_anthropic_message(response: AnthropicMessage) -> Completion:
+def from_anthropic_message(
+    response: AnthropicMessage, *, requested_model: str | None = None
+) -> Completion:
     """Map one API response onto the domain `Completion`."""
     if response.stop_reason is None:
         # Only happens on a partial streamed message; this adapter does not stream.

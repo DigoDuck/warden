@@ -117,6 +117,10 @@ class Completion(BaseModel):
     raw_content: Any = None
     refusal: Refusal | None = None
     request_id: str | None = None
+    # The model the caller asked for, which can differ from `model` (what the API echoed).
+    # Used only to price a response whose own name has no price (ADR-035). `None` for a
+    # Completion built by hand: pricing then behaves as before.
+    requested_model: str | None = None
 
 
 class ModelProvider(Protocol):
