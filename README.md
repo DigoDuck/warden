@@ -45,16 +45,21 @@ disso entra numa imagem) e suba de novo com `docker compose up -d`:
 
 ```dotenv
 WARDEN_PROVIDER=anthropic
-ANTHROPIC_API_KEY=...          # só o worker recebe a chave
+# só o worker recebe a chave
+ANTHROPIC_API_KEY=...
 WARDEN_DAILY_SPEND_CAP_USD=2.00
 ```
 
-O teto vale para as **últimas 24 horas** (janela deslizante), somando todas as tarefas. Atingido
-o teto, `POST /tasks` responde 429 e a UI avisa que a tarefa não foi criada; as tarefas que já
+O teto vale para as **últimas 24 horas** (janela deslizante), somando todas as tarefas. Atingido o
+teto, `POST /tasks` responde 429 e a UI avisa que a tarefa não foi criada; as tarefas que já
 estavam na fila esperam, e voltam a ser pegas quando a janela libera ou o teto sobe. Mudar o teto
 pede `docker compose up -d` (um `restart` não relê o `.env`). `docker compose logs worker` mostra
-o provider (e o modelo, quando é o real) e o teto na partida, e uma linha quando o worker entra ou sai do estado de teto. Detalhes e limites do
-teto na [ADR-034](docs/adr/ADR-034-provider-selection-and-spend-cap.md). Nunca rode `docker compose
+o provider (e o modelo, quando é o real) e o teto na partida, e uma linha quando o worker entra ou
+sai do estado de teto. Se o worker sair com um traceback durante uma execução real, não o reinicie
+sem ler o log: um erro do provider derruba o processo, e reiniciar repete a chamada paga. Com
+`GITHUB_TOKEN` e `GITHUB_REPO` no `.env`, o worker também recebe esses valores, e uma tarefa
+concluída pela UI para em aprovação humana antes de abrir o PR. Detalhes e limites do teto na
+[ADR-034](docs/adr/ADR-034-provider-selection-and-spend-cap.md). Nunca rode `docker compose
 config` sem `--quiet`: ele imprime os valores interpolados, a chave inclusive.
 
 ## Quickstart (desenvolvimento local, com `uv`)

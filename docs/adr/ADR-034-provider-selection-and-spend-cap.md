@@ -39,14 +39,16 @@ Os campos têm prefixo `warden_` em vez de um alias do pydantic ou do nome curto
 exportado no shell viraria o worker sem ninguém perceber. Um alias exigiria `populate_by_name` e
 brigaria com o mypy, que aqui roda sem o plugin do pydantic. O default é `fake`: o worker (e um
 `python -m warden.demo` sem `--provider`) não gasta sem alguém escrever
-`WARDEN_PROVIDER=anthropic`. **Isso não vale para os alvos do Make:** `make demo` sempre passa
-`--provider anthropic`, e `make evals-coding` passa `--provider $(PROVIDER)` com `PROVIDER ?=
-anthropic`; os dois escolhem o provider sozinhos e gastam sempre que há uma chave configurada. A chave vira `SecretStr`, como o token do GitHub, e
-entra nos segredos configurados do broker, então `redact()` a apaga por valor dos eventos
-e dos atributos de span. Linhas de `print` e de log só estão protegidas pelo repr do `SecretStr`;
-a redação dos logs estruturados é a trilha 0.3. Tudo é lido uma vez por processo (`get_settings()` é cacheado): mudar o teto exige
-recriar `api` e `worker` com `docker compose up -d` (um `docker compose restart` não relê o
-`.env`, e quem baixa o teto com `restart` continuaria com o teto antigo, mais alto).
+`WARDEN_PROVIDER=anthropic`. **Isso não vale para os alvos do Make, que escolhem o provider
+sozinhos:** `make demo` sempre passa `--provider anthropic` e gasta sempre que há uma chave
+configurada; `make evals-coding` passa `--provider $(PROVIDER)` com `PROVIDER ?= anthropic` e
+gasta, salvo com `PROVIDER=fake`; `make demo-fake` não gasta. A chave vira `SecretStr`, como o
+token do GitHub, e entra nos segredos configurados do broker, então `redact()` a apaga por valor
+dos eventos e dos atributos de span. Linhas de `print` e de log só estão protegidas pelo repr do
+`SecretStr`; a redação dos logs estruturados é a trilha 0.3. Tudo é lido uma vez por processo
+(`get_settings()` é cacheado): mudar o teto exige recriar `api` e `worker` com `docker compose up
+-d` (um `docker compose restart` não relê o `.env`, e quem baixa o teto com `restart` continuaria
+com o teto antigo, mais alto).
 
 O teto padrão de US$ 2,00 equivale a cerca de oito tarefas no limite do próprio worker
 (`Budget().max_usd = 0.25`). É o valor seguro provisório até o dono escolher o seu no `.env`.
@@ -69,8 +71,10 @@ sobrescreve. Sem registro, sem mecanismo de plugin.
 
 `build_provider_factory` levanta `ProviderConfigError` quando (a) o provider é `anthropic` e a
 chave está vazia, (b) o `warden_model` não tem preço, ou (c) o roteiro do fake não existe. Os
-pontos de entrada transformam isso em `SystemExit(mensagem)`: o worker sai com código não zero,
-o container mostra `Exited (1)` e a mensagem fica em `docker compose logs worker`.
+pontos de entrada transformam isso em `SystemExit(mensagem)`: o worker sai com código não zero, o
+container mostra `Exited (1)` e a mensagem fica em `docker compose logs worker`. Essa é a saída
+por má configuração; o worker também pode sair com um traceback durante uma execução real, quando
+o provider levanta um erro (ver Consequências).
 
 Emendas feitas depois da revisão da Task 1 (decisão do coordenador):
 
@@ -165,7 +169,8 @@ nenhuma chamada real foi feita nesta trilha. A trilha 0.5 mede o custo real das 
   quando a janela libera ou o teto sobe. O motivo aparece no log do worker, uma linha ao entrar
   no estado de teto e uma ao sair: `worker <id>: spend cap reached (US$ <gasto> of US$ <teto> in
   the last 24 h); not claiming` e `worker <id>: spend back under the cap; claiming again`. A
-  linha de partida informa o provider e o teto, e o modelo só quando o provider é o real. Um banner na UI fica para a Fase 1.
+  linha de partida informa o provider e o teto, e o modelo só quando o provider é o real. Um banner
+  na UI fica para a Fase 1.
 - Rejeitado: falhar as tarefas da fila. O teto de dinheiro não é culpa da tarefa, e reenviar
   custa trabalho ao usuário.
 
@@ -194,18 +199,20 @@ bastava: ele casa apenas na raiz do contexto, e o `COPY backend/ ./` do Dockerfi
 contextos de build são: `backend/Dockerfile` e `frontend/Dockerfile` com contexto na raiz do
 repositório (este `.dockerignore`), e a imagem do sandbox com contexto em `sandbox-images/python`,
 que só tem o Dockerfile e nenhum `.env`. Nunca rode `docker compose config` sem `--quiet`: ele
-imprime os valores interpolados, chave inclusive. O worker recebe `WARDEN_PROVIDER`, `WARDEN_MODEL`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`,
-`GITHUB_REPO` e `GITHUB_API_URL`; a âncora `&backend-env`, compartilhada, recebe só
-`WARDEN_DAILY_SPEND_CAP_USD`, para `api` e `worker` concordarem num teto e a `api` nunca guardar
-segredo de modelo ou do GitHub. Todo default interpolado é igual ao default do `Settings`
-(`fake`, `claude-opus-5-5`, `2.00`), porque o Compose transforma `${VAR:-}` em string vazia e o
-pydantic lê um `WARDEN_PROVIDER` vazio como valor inválido, não como "ausente". O worker e a `api` também recebem `PYTHONUNBUFFERED=1`: um `print` num pipe é bufferizado, e as
-linhas de partida e de teto do worker são o que `docker compose logs worker` precisa mostrar.
-Os testes de `tests/test_compose.py` fixam isso: o worker só recebe as seis variáveis por
-interpolação do próprio nome (nenhum valor literal pode ser commitado), a `api` recebe o teto e
-nenhum segredo, `api` e `worker` leem exatamente a mesma string para o teto, os defaults do
-Compose (inclusive `GITHUB_API_URL`) batem com os do `Settings`, a saída não é bufferizada, e o
-`.dockerignore` exclui `.env` em qualquer profundidade.
+imprime os valores interpolados, chave inclusive. O worker recebe `WARDEN_PROVIDER`,
+`WARDEN_MODEL`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `GITHUB_REPO` e `GITHUB_API_URL`; a âncora
+`&backend-env`, compartilhada, recebe só `WARDEN_DAILY_SPEND_CAP_USD` (mais `PYTHONUNBUFFERED`),
+para `api` e `worker` concordarem num teto e a `api` nunca guardar segredo de modelo ou do GitHub.
+Todo default interpolado é igual ao default do `Settings` (`fake`, `claude-opus-5-5`, `2.00`),
+porque o Compose transforma `${VAR:-}` em string vazia e o pydantic lê um `WARDEN_PROVIDER` vazio
+como valor inválido, não como "ausente". O worker e a `api` também recebem `PYTHONUNBUFFERED=1`:
+um `print` num pipe é bufferizado, e as linhas de partida e de teto do worker são o que `docker
+compose logs worker` precisa mostrar. Os testes de `tests/test_compose.py` fixam isso: o worker só
+recebe as seis variáveis por interpolação do próprio nome (nenhum valor literal pode ser
+commitado), a `api` recebe o teto e nenhum segredo, `api` e `worker` leem exatamente a mesma
+string para o teto, os defaults do Compose (inclusive `GITHUB_API_URL`) batem com os do
+`Settings`, a saída não é bufferizada, o `.dockerignore` exclui `.env` em qualquer profundidade, e
+o worker não declara `restart:` (ver Consequências).
 
 ### D12. Testes e evals não leem o provider do `.env` do dono
 
@@ -252,31 +259,58 @@ esquecer de medir. Linhas históricas ficam `NULL`.
 
 ## Consequências
 
-- O worker não gasta sem `WARDEN_PROVIDER=anthropic` (`make demo` e `make evals-coding`, que
-  escolhem o provider sozinhos, gastam sempre que há chave), e um worker pago mal configurado não chega a
-  reivindicar nada: sai com `Exited (1)` e a mensagem no log.
-- O teto é uma **segunda camada**. A primeira, a externa, é o limite de gasto do próprio
-  provedor.
+- O worker não gasta sem `WARDEN_PROVIDER=anthropic`. `make demo` e `make evals-coding` escolhem o
+  provider sozinhos: `make demo` gasta sempre que há chave; `make evals-coding` gasta salvo com
+  `PROVIDER=fake`. Um worker pago mal configurado não chega a reivindicar nada: sai com `Exited
+  (1)` e a mensagem no log.
+- O teto é uma **segunda camada**. A primeira, a externa, é o limite de gasto do próprio provedor.
+- **Um erro do provider derruba o processo do worker, e a fila para.** Confirmado no código: em
+  `core/loop.py::run_task`, o único `except` em volta de `provider.generate` é o de `_RunStopped`
+  (cancelamento, prazo, aprovação); `core/worker.py::run_claimed_task`, `run_once` (só
+  `queue.LeaseLost` e, no claim, `_TRANSIENT_DB_ERRORS`) e `run_forever` não capturam mais nada, e
+  `main` só captura `KeyboardInterrupt`. Qualquer exceção do provider que sobreviva às tentativas
+  do próprio SDK (o padrão do SDK não foi verificado aqui) sobe até `asyncio.run`: o worker sai
+  com traceback e código não zero (o `finally` de `run_once` ainda destrói o sandbox), e a tarefa
+  continua `RUNNING`. Quando o lease expira, o próximo worker a reivindica pelo `_CLAIM` e a
+  retomada refaz a chamada que falhou: o planner de novo, se `plan.recorded` não chegou a ser
+  commitado, ou o turno do agente de novo, porque nada dele foi commitado antes da chamada. Isso é
+  comportamento do loop anterior a esta trilha, que só ficou alcançável agora, porque o
+  `FakeProvider` nunca levanta. Consequência: um único erro transitório da API para a fila inteira
+  até uma pessoa reiniciar o worker.
+- **Por isso o serviço `worker` não tem política de `restart:` no Compose** (hoje não tem, e um
+  teste em `tests/test_compose.py` impede que apareça sem alguém decidir). Com `restart:
+  unless-stopped`, o caso do modelo sem preço abaixo viraria um laço pago e sem limite que o teto
+  não enxerga. Se o worker sair com traceback durante uma execução real, leia o log antes de
+  reiniciar: reiniciar repete a chamada paga. O tratamento de erro do provider no loop (falhar a
+  tarefa gravando uma linha, e dar preço ou recusar um modelo de resposta desconhecido sem perder
+  a linha) é uma trilha futura, e precisa existir antes de qualquer política de restart ou de
+  deploy público.
 - **Maneiras de o teto contar a menos** (registradas aqui para quem for operar o sistema):
-  1. Uma resposta que nomeia um modelo sem preço levanta `UnknownModelError` depois de a chamada
-     ter sido paga e não grava linha (já anotado na ADR-032). A D3 fecha o caso do modelo
-     configurado; o do modelo da resposta fica, no máximo uma chamada não registrada por tarefa.
-  2. A linha de `model_calls` da chamada do agente é gravada (flush) mas só commitada no próximo
-     checkpoint, junto com os pedidos de tool (ADR-019). Um crash ou lease perdido nesse
-     intervalo desfaz a linha de uma chamada já paga: no máximo uma chamada por crash. Isso é
+  1. Uma resposta que nomeia um modelo sem preço levanta `UnknownModelError`
+     (`providers/pricing.py::cost_usd`, chamado dentro de `events.add_model_call`) depois de a
+     chamada ter sido paga, antes de qualquer linha ser criada. Pelo mecanismo acima, a exceção
+     derruba o worker, e **cada início de worker repete a chamada paga e não registrada, até
+     alguém intervir**: o limite correto é uma chamada por início de worker, não uma por tarefa, e
+     a tarefa nunca termina. A D3 fecha o caso do modelo configurado; o do modelo da resposta fica
+     aberto. Não foi verificado qual `model` a API devolve na resposta para o modelo configurado
+     (descobrir custa uma chamada); se for o mesmo nome configurado, o caso não ocorre.
+  2. A linha de `model_calls` de **qualquer** chamada (agente, planner ou reviewer) é gravada
+     (flush) mas só commitada no próximo checkpoint (ADR-019; no planner e no reviewer, junto com
+     o evento e o veredito). Um crash ou lease perdido nesse intervalo desfaz a linha de uma
+     chamada já paga, e a retomada a paga de novo: no máximo uma chamada por crash. Isso é
      anterior a esta trilha.
   3. O backfill da migração data as linhas pré-existentes pelo **primeiro** início da tarefa
-     (`queue._CLAIM` mantém `started_at` depois de definido). Chamadas de uma tarefa iniciada
-     mais de 24 horas antes da migração e retomada dentro da janela ficam datadas fora dela. O
-     erro é sempre para o passado, nunca para o futuro, vale só para linhas anteriores à
-     `0010`, e não teve efeito nos dados de dev (85 linhas, custo total zero: contagem somente leitura no banco de dev em 2026-12-19, antes da
-     migração, feita na revisão da Task 3).
+     (`queue._CLAIM` mantém `started_at` depois de definido). Chamadas de uma tarefa iniciada mais
+     de 24 horas antes da migração e retomada dentro da janela ficam datadas fora dela. O erro é
+     sempre para o passado, nunca para o futuro, vale só para linhas anteriores à `0010`, e não
+     teve efeito nos dados de dev (85 linhas, custo total zero: contagem somente leitura no banco
+     de dev em 2026-12-19, antes da migração, feita na revisão da Task 3).
   4. Uma linha de preço com só um dos dois valores (entrada ou saída) em zero seria aceita pela
      fábrica e ficaria parcialmente não cobrada. Hoje não existe linha assim.
   5. Os evals de código rodam fora do teto (D9): num dia com rodada de eval, o gasto real pode
      chegar ao teto mais os US$ 5 do limite da própria rodada.
-  6. O teto é calculado com a tabela de preços deste repositório, não com a fatura do provedor.
-     Se a tabela estiver errada, o teto está errado. O limite do provedor é a guarda externa.
+  6. O teto é calculado com a tabela de preços deste repositório, não com a fatura do provedor. Se
+     a tabela estiver errada, o teto está errado. O limite do provedor é a guarda externa.
 - **Comportamentos que valem uma linha cada:**
   - A checagem em `queue.claim` e o `UPDATE` não são atômicos, de propósito; o pior caso é o
     limite da D7 (uma tarefa a mais por worker).
@@ -284,7 +318,26 @@ esquecer de medir. Linhas históricas ficam `NULL`.
     limiter de reverse proxy responder 429 no futuro, a UI precisará distinguir os dois.
   - Quando um claim não devolve nada e há teto configurado, o worker lê o total gasto uma segunda
     vez, só para escolher a linha de log (fila vazia ou teto atingido).
-- Mudar o teto exige recriar `api` e `worker` (`docker compose up -d`; um `restart` não relê o
-  `.env`). Provider e modelo só o worker lê.
+  - Inferido pela leitura de `core/loop.py`, não executado: o prazo de `max_seconds` conta a
+    partir do primeiro `started_at` e só desconta o tempo de espera por aprovação
+    (`paused_seconds`). Uma tarefa retomada (re-enfileirada por uma aprovação, ou com lease
+    expirado) que o teto segura continua acumulando tempo de relógio; se tiver orçamento de
+    `max_seconds`, pode terminar `TIMED_OUT` na primeira iteração depois de reivindicada. Nenhum
+    gasto acontece nesse caso.
+  - O Compose passa `GITHUB_TOKEN`, `GITHUB_REPO` e `GITHUB_API_URL` ao worker, o que antes não
+    acontecia. Com token e repositório no `.env` da raiz, `build_publish_registry` devolve o
+    registro de publicação (ADR-028), e uma tarefa concluída pela UI entra na fase de publicação e
+    para em `WAITING_APPROVAL` (regra `open-pr-needs-human` da policy) em vez de terminar na hora,
+    mesmo com o provider fake. Inferido da leitura do código e da policy, não executado.
+- **Implantação.** Mudar o teto exige recriar `api` e `worker` (`docker compose up -d`; um
+  `restart` não relê o `.env`). Provider e modelo só o worker lê. A migração `0010` precisa rodar
+  antes dos processos novos: no Compose o serviço `migrate` roda primeiro, mas um `make worker`
+  local depois de um `git pull` precisa de `make migrate` antes. Um worker novo contra um banco
+  sem a migração falha na consulta de gasto com `ProgrammingError`, que é um `SQLAlchemyError` e
+  portanto cai em `_TRANSIENT_DB_ERRORS`: o worker fica ocioso sem nenhuma linha de log, e a API
+  responde 500 em `POST /tasks` (inferido pela leitura, não executado). Versões misturadas durante
+  um deploy: um worker antigo contra um banco já migrado funciona, mas ignora o teto até ser
+  recriado; uma API nova com um worker antigo responde 429 enquanto o worker antigo continua
+  reivindicando.
 - Um 429 de teto pede ação do operador (subir o teto ou esperar a janela), não retry imediato do
   cliente.
