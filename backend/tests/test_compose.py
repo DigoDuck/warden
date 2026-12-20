@@ -80,6 +80,36 @@ def test_compose_defaults_match_the_settings_defaults(
     )
 
 
+def test_api_and_worker_read_the_same_cap(services: dict[str, dict[str, object]]) -> None:
+    # One string, from the shared anchor: a literal override on the worker would let the api
+    # answer 429 at one number while the worker claims up to another.
+    name = "WARDEN_DAILY_SPEND_CAP_USD"
+    assert _environment(services, "worker")[name] == _environment(services, "api")[name]
+
+
+def test_the_github_api_url_default_matches_the_settings_default(
+    services: dict[str, dict[str, object]],
+) -> None:
+    value = _environment(services, "worker")["GITHUB_API_URL"]
+    match = re.fullmatch(r"\$\{GITHUB_API_URL:-([^}]+)\}", value)
+    assert match, f"GITHUB_API_URL needs a non-empty default, got {value!r}"
+    assert match.group(1) == Settings.model_fields["github_api_url"].default
+
+
+def test_worker_and_api_do_not_buffer_stdout(services: dict[str, dict[str, object]]) -> None:
+    # print() to a pipe is block-buffered. Without this, the worker's startup and spend-cap
+    # lines (what `docker compose logs worker` is supposed to show) arrive late or never.
+    for name in ("worker", "api"):
+        assert _environment(services, name).get("PYTHONUNBUFFERED") == "1"
+
+
 def test_env_files_never_enter_a_build_context() -> None:
-    lines = (REPO / ".dockerignore").read_text(encoding="utf-8").splitlines()
-    assert ".env" in [line.strip() for line in lines]
+    lines = [
+        line.strip() for line in (REPO / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    ]
+    # `.env` alone matches only at the context root, and `COPY backend/ ./` would bake a
+    # backend/.env into the image. `**/` also matches zero directories (Docker docs).
+    for pattern in ("**/.env", "**/.env.*", "!**/.env.example"):
+        assert pattern in lines, f"{pattern} missing from .dockerignore"
+    # The last matching line wins, so the exception must come after the exclusions.
+    assert lines.index("!**/.env.example") > lines.index("**/.env.*")
