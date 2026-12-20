@@ -819,6 +819,7 @@ async def test_task_out_carries_the_coders_summary_and_the_independent_verdict(
                 usage=Usage(input_tokens=1000, output_tokens=1000),
             ),
             purpose="reviewer",
+            latency_ms=0,
         )
         await events.record_verdict(
             session,

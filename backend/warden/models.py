@@ -234,6 +234,14 @@ class Approval(Base):
 
 class ModelCall(Base):
     __tablename__ = "model_calls"
+    __table_args__ = (
+        # Constraint before code: the spend cap sums `cost_usd`, and one negative row would
+        # make it undercount. NULL latency is legal (rows from before it was written).
+        CheckConstraint("cost_usd >= 0", name="ck_model_calls_cost_usd_nonnegative"),
+        CheckConstraint(
+            "latency_ms IS NULL OR latency_ms >= 0", name="ck_model_calls_latency_ms_nonnegative"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = _pk()
     task_id: Mapped[uuid.UUID] = mapped_column(
@@ -252,6 +260,11 @@ class ModelCall(Base):
     retries: Mapped[int] = mapped_column(Integer, default=0)
     fallback_from: Mapped[str | None] = mapped_column(String(64), default=None)
     error: Mapped[str | None] = mapped_column(Text, default=None)
+    # Database clock, like tasks.started_at: the spend cap's rolling 24 h window compares it
+    # with the database's now(), so no worker or API clock ever enters the calculation.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
 
 
 class IssuedToken(Base):
