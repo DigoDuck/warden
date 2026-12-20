@@ -37,11 +37,16 @@ ADR-032).
 Os campos têm prefixo `warden_` em vez de um alias do pydantic ou do nome curto `provider`:
 `PROVIDER` já é variável do Makefile (`make evals-coding PROVIDER=fake`), e um `PROVIDER`
 exportado no shell viraria o worker sem ninguém perceber. Um alias exigiria `populate_by_name` e
-brigaria com o mypy, que aqui roda sem o plugin do pydantic. O default é `fake`: nada gasta sem
-alguém escrever `WARDEN_PROVIDER=anthropic`. A chave vira `SecretStr`, como o token do GitHub, e
-entra nos segredos configurados do broker, então `redact()` a apaga por valor de qualquer evento
-ou log. Tudo é lido uma vez por processo (`get_settings()` é cacheado): mudar o teto exige
-reiniciar `api` e `worker`.
+brigaria com o mypy, que aqui roda sem o plugin do pydantic. O default é `fake`: o worker (e um
+`python -m warden.demo` sem `--provider`) não gasta sem alguém escrever
+`WARDEN_PROVIDER=anthropic`. **Isso não vale para os alvos do Make:** `make demo` sempre passa
+`--provider anthropic`, e `make evals-coding` passa `--provider $(PROVIDER)` com `PROVIDER ?=
+anthropic`; os dois escolhem o provider sozinhos e gastam sempre que há uma chave configurada. A chave vira `SecretStr`, como o token do GitHub, e
+entra nos segredos configurados do broker, então `redact()` a apaga por valor dos eventos
+e dos atributos de span. Linhas de `print` e de log só estão protegidas pelo repr do `SecretStr`;
+a redação dos logs estruturados é a trilha 0.3. Tudo é lido uma vez por processo (`get_settings()` é cacheado): mudar o teto exige
+recriar `api` e `worker` com `docker compose up -d` (um `docker compose restart` não relê o
+`.env`, e quem baixa o teto com `restart` continuaria com o teto antigo, mais alto).
 
 O teto padrão de US$ 2,00 equivale a cerca de oito tarefas no limite do próprio worker
 (`Budget().max_usd = 0.25`). É o valor seguro provisório até o dono escolher o seu no `.env`.
@@ -70,7 +75,7 @@ o container mostra `Exited (1)` e a mensagem fica em `docker compose logs worker
 Emendas feitas depois da revisão da Task 1 (decisão do coordenador):
 
 - **Chave só com espaços conta como ausente** (`strip()`): falharia apenas na primeira chamada
-  paga, com 401.
+  com 401 (que não é cobrado).
 - **Preço zero conta como sem preço** quando o provider é `anthropic`. Hoje só o `fake-model`
   tem preço zero para entrada e saída. Uma linha assim faria toda chamada custar 0 no banco e
   ficar invisível para o teto. A lista de "modelos conhecidos" na mensagem de erro deixa esses
@@ -160,7 +165,7 @@ nenhuma chamada real foi feita nesta trilha. A trilha 0.5 mede o custo real das 
   quando a janela libera ou o teto sobe. O motivo aparece no log do worker, uma linha ao entrar
   no estado de teto e uma ao sair: `worker <id>: spend cap reached (US$ <gasto> of US$ <teto> in
   the last 24 h); not claiming` e `worker <id>: spend back under the cap; claiming again`. A
-  linha de partida informa provider, modelo e teto. Um banner na UI fica para a Fase 1.
+  linha de partida informa o provider e o teto, e o modelo só quando o provider é o real. Um banner na UI fica para a Fase 1.
 - Rejeitado: falhar as tarefas da fila. O teto de dinheiro não é culpa da tarefa, e reenviar
   custa trabalho ao usuário.
 
@@ -182,16 +187,25 @@ no código.
 
 Interpolação explícita, **só no worker**. O Compose interpola a partir do shell e do `.env` da
 raiz na hora do `up`, então os valores existem apenas no ambiente do container em execução; o
-`.dockerignore` mantém `.env` fora de todo contexto de build, então nada chega a uma camada de
-imagem. O worker recebe `WARDEN_PROVIDER`, `WARDEN_MODEL`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`,
+`.dockerignore` da raiz exclui arquivos `.env` em qualquer profundidade (`**/.env`, `**/.env.*`,
+com a exceção `!**/.env.example` depois), então nada chega a uma camada de imagem. Só `.env` não
+bastava: ele casa apenas na raiz do contexto, e o `COPY backend/ ./` do Dockerfile levaria um
+`backend/.env` para a imagem (o `Settings` lê `.env` do diretório de trabalho primeiro). Os
+contextos de build são: `backend/Dockerfile` e `frontend/Dockerfile` com contexto na raiz do
+repositório (este `.dockerignore`), e a imagem do sandbox com contexto em `sandbox-images/python`,
+que só tem o Dockerfile e nenhum `.env`. Nunca rode `docker compose config` sem `--quiet`: ele
+imprime os valores interpolados, chave inclusive. O worker recebe `WARDEN_PROVIDER`, `WARDEN_MODEL`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`,
 `GITHUB_REPO` e `GITHUB_API_URL`; a âncora `&backend-env`, compartilhada, recebe só
 `WARDEN_DAILY_SPEND_CAP_USD`, para `api` e `worker` concordarem num teto e a `api` nunca guardar
 segredo de modelo ou do GitHub. Todo default interpolado é igual ao default do `Settings`
 (`fake`, `claude-opus-5-5`, `2.00`), porque o Compose transforma `${VAR:-}` em string vazia e o
-pydantic lê um `WARDEN_PROVIDER` vazio como valor inválido, não como "ausente". Quatro testes em
-`tests/test_compose.py` fixam isso: o worker só recebe as seis variáveis por interpolação do
-próprio nome (nenhum valor literal pode ser commitado), a `api` recebe o teto e nenhum segredo, os
-defaults do Compose batem com os do `Settings`, e `.env` está no `.dockerignore`.
+pydantic lê um `WARDEN_PROVIDER` vazio como valor inválido, não como "ausente". O worker e a `api` também recebem `PYTHONUNBUFFERED=1`: um `print` num pipe é bufferizado, e as
+linhas de partida e de teto do worker são o que `docker compose logs worker` precisa mostrar.
+Os testes de `tests/test_compose.py` fixam isso: o worker só recebe as seis variáveis por
+interpolação do próprio nome (nenhum valor literal pode ser commitado), a `api` recebe o teto e
+nenhum segredo, `api` e `worker` leem exatamente a mesma string para o teto, os defaults do
+Compose (inclusive `GITHUB_API_URL`) batem com os do `Settings`, a saída não é bufferizada, e o
+`.dockerignore` exclui `.env` em qualquer profundidade.
 
 ### D12. Testes e evals não leem o provider do `.env` do dono
 
@@ -238,7 +252,8 @@ esquecer de medir. Linhas históricas ficam `NULL`.
 
 ## Consequências
 
-- Nada gasta sem `WARDEN_PROVIDER=anthropic`, e um worker pago mal configurado não chega a
+- O worker não gasta sem `WARDEN_PROVIDER=anthropic` (`make demo` e `make evals-coding`, que
+  escolhem o provider sozinhos, gastam sempre que há chave), e um worker pago mal configurado não chega a
   reivindicar nada: sai com `Exited (1)` e a mensagem no log.
 - O teto é uma **segunda camada**. A primeira, a externa, é o limite de gasto do próprio
   provedor.
@@ -254,7 +269,8 @@ esquecer de medir. Linhas históricas ficam `NULL`.
      (`queue._CLAIM` mantém `started_at` depois de definido). Chamadas de uma tarefa iniciada
      mais de 24 horas antes da migração e retomada dentro da janela ficam datadas fora dela. O
      erro é sempre para o passado, nunca para o futuro, vale só para linhas anteriores à
-     `0010`, e não teve efeito nos dados de dev (85 linhas, custo total zero).
+     `0010`, e não teve efeito nos dados de dev (85 linhas, custo total zero: contagem somente leitura no banco de dev em 2026-12-19, antes da
+     migração, feita na revisão da Task 3).
   4. Uma linha de preço com só um dos dois valores (entrada ou saída) em zero seria aceita pela
      fábrica e ficaria parcialmente não cobrada. Hoje não existe linha assim.
   5. Os evals de código rodam fora do teto (D9): num dia com rodada de eval, o gasto real pode
@@ -268,6 +284,7 @@ esquecer de medir. Linhas históricas ficam `NULL`.
     limiter de reverse proxy responder 429 no futuro, a UI precisará distinguir os dois.
   - Quando um claim não devolve nada e há teto configurado, o worker lê o total gasto uma segunda
     vez, só para escolher a linha de log (fila vazia ou teto atingido).
-- Mudar o teto, o provider ou o modelo exige reiniciar `api` e `worker`.
+- Mudar o teto exige recriar `api` e `worker` (`docker compose up -d`; um `restart` não relê o
+  `.env`). Provider e modelo só o worker lê.
 - Um 429 de teto pede ação do operador (subir o teto ou esperar a janela), não retry imediato do
   cliente.
