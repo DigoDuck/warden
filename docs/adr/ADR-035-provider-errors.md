@@ -379,9 +379,15 @@ backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter Ope
   `merge_budget` que precedem a execução, `provider = self._provider_factory()` (relê o roteiro
   YAML do `FakeProvider` a cada claim; pode levantar, sem chamada paga), o `session.commit()` depois
   do resultado, o `finally` de `run_once` (`sandbox.destroy`, `discard_workspace_volume`) e a
-  varredura do janitor em `run_forever`. Nenhum deles deixa reivindicável uma tarefa que esta
-  execução ainda possa repetir: quando rodam, a tarefa já é terminal, está parada, ou pertence a
-  outro worker. Lido em `core/worker.py::run_once` e `run_forever`, não executado.
+  varredura do janitor em `run_forever`. Nenhum deles, ao falhar, repete uma chamada paga. O claim,
+  `Sandbox.create`, o `session.get`, o `merge_budget` e a fábrica do provider rodam antes de esta
+  execução chamar o modelo: se um deles levanta, não há chamada desta execução para repetir, e a
+  tarefa, se já estava reivindicada, fica `RUNNING` até o lease expirar e é reivindicada de novo. O
+  `session.commit()` depois do resultado só roda quando a execução voltou com um resultado, com a
+  tarefa já terminal ou parada, e o janitor roda entre tarefas. O `finally` roda em qualquer saída
+  do `try`, inclusive depois de uma falha do `session.get`, do `merge_budget` ou da fábrica, com a
+  tarefa ainda `RUNNING`: um erro nele derruba o worker sem acrescentar chamada alguma. Lido em
+  `core/worker.py::run_once` e `run_forever`, não executado.
 - **A política de `restart:` do worker continua proibida**, e o teste em `tests/test_compose.py`
   continua. O motivo que resta: uma exceção que escapa do loop ainda pode derrubar o worker quando
   ele não consegue registrar a falha (banco fora do ar, ou um bug no próprio `_finish`). Uma
