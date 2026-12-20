@@ -16,7 +16,7 @@ Fonte de verdade do escopo, neste repo:
 - `docs/adr/` — toda decisão não óbvia vira ADR no mesmo dia.
 - `docs/journal.md` — 5 linhas por semana, na sexta.
 
-**Antes de propor escopo, ler a checklist "Pronto quando" da semana corrente.** O maior risco do
+**Antes de propor escopo, ler a fase e a trilha correntes do plano de finalização e a checklist "Pronto quando" da semana correspondente.** O maior risco do
 projeto não é técnico, é nunca chegar a "pronto" por tentar fazer tudo. Itens `[EVO]` do briefing
 que o `docs/plano-finalizacao.md` agenda estão autorizados por ele; os demais `[EVO]` e todos os `[ADV]`
 estão fora do núcleo: não implementar sem pedido explícito.
