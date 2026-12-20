@@ -1,0 +1,55 @@
+# Weekly version updates. Grouped so one ecosystem opens one PR instead of one per package.
+# Security updates (advisory-driven) are separate from this file and still open on their own.
+version: 2
+
+updates:
+  # backend/uv.lock. `uv` is a native Dependabot ecosystem, no pip fallback needed.
+  - package-ecosystem: uv
+    directory: /backend
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      backend-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    # Majors are not grouped: each one can break the API and deserves its own PR.
+
+  # frontend/package-lock.json. package.json pins exact versions, so Dependabot bumps the pins.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      frontend-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # uses: lines in .github/workflows. Needed because every action is pinned by commit SHA,
+  # which never moves on its own; Dependabot updates the SHA and the version comment together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # FROM lines of the three images the repo builds.
+  - package-ecosystem: docker
+    directories:
+      - /backend
+      - /frontend
+      - /sandbox-images/python
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(docker)"
+    groups:
+      docker-images:
+        patterns: ["*"]
