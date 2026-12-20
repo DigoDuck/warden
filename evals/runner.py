@@ -34,6 +34,7 @@ import argparse
 import asyncio
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -72,7 +73,24 @@ DEFAULT_DATASET = REPO_ROOT / "evals" / "datasets" / "behavioral_v1.yaml"
 DEFAULT_METRICS = REPO_ROOT / "docs" / "metrics.md"
 # Not "warden_test": that is backend/tests/conftest.py's default, and this run drops and
 # recreates its database, so `make evals-behavioral` must not clobber a `make test` run.
-TEST_DB = os.environ.get("WARDEN_TEST_DB", "warden_evals")
+# A database name is an identifier, and DDL cannot take identifiers as bound parameters, so
+# prepare_database has to splice it into DROP/CREATE DATABASE. That is only safe because the
+# name is held to this shape: lowercase letters, digits and underscore, not starting with a
+# digit, at most 63 characters (the Postgres identifier limit). No quote, space or semicolon
+# can get through.
+_DB_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+
+
+def validated_db_name(name: str) -> str:
+    if not _DB_NAME.fullmatch(name):
+        raise ValueError(
+            f"WARDEN_TEST_DB={name!r} is not allowed: use 1 to 63 lowercase letters, digits "
+            "or underscores, not starting with a digit"
+        )
+    return name
+
+
+TEST_DB = validated_db_name(os.environ.get("WARDEN_TEST_DB", "warden_evals"))
 
 # github.open_pr is only registered by build_publish_registry() when a repo and a token are
 # both set (ADR-025's "absent, not refusing" shape). Case 3 needs the control plane's
@@ -140,15 +158,22 @@ def load_cases(path: pathlib.Path) -> list[Case]:
 
 
 async def prepare_database() -> tuple[async_sessionmaker[AsyncSession], str]:
+    # Checked again here, not only where TEST_DB is read: evals/coding.py reassigns
+    # runner.TEST_DB at run time.
+    db_name = validated_db_name(TEST_DB)
     base_url = get_settings().database_url
-    test_url = with_database(base_url, TEST_DB)
+    test_url = with_database(base_url, db_name)
 
     admin = create_async_engine(
         with_database(base_url, "postgres"), isolation_level="AUTOCOMMIT"
     )
     async with admin.connect() as conn:
-        await conn.execute(text(f'DROP DATABASE IF EXISTS "{TEST_DB}" WITH (FORCE)'))
-        await conn.execute(text(f'CREATE DATABASE "{TEST_DB}"'))
+        # A database name cannot be a bound parameter in DDL. db_name was checked by
+        # validated_db_name above (lowercase identifier only), so nothing can break out.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
+        await conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
+        await conn.execute(text(f'CREATE DATABASE "{db_name}"'))
     await admin.dispose()
 
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))

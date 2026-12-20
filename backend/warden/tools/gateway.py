@@ -45,8 +45,13 @@ def _best_effort_jti(token: str) -> str | None:
     read explicitly turns verification off, which is why it lives only here, for logging.
     """
     try:
+        # Deliberate unverified decode, see the docstring: the claim only names the rejected
+        # credential in the audit row and is never used to authorize anything. The marker sits
+        # directly above `options=` because that is where Semgrep anchors this rule.
         payload = pyjwt.decode(
-            token, options={"verify_signature": False, "verify_exp": False, "verify_aud": False}
+            token,
+            # nosemgrep: python.jwt.security.unverified-jwt-decode.unverified-jwt-decode
+            options={"verify_signature": False, "verify_exp": False, "verify_aud": False},
         )
     except pyjwt.InvalidTokenError:
         return None
