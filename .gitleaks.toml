@@ -1,0 +1,24 @@
+title = "Warden gitleaks config"
+
+# Everything in the default ruleset stays on. The two entries below silence findings that
+# were reviewed and are not credentials: the first is made-up fixture values in a test, the
+# second is a false positive on a public repository name. Each one is pinned to a path AND
+# to the exact value (condition = "AND"), so the same string in any other file is still
+# reported, and so is any other string in the same file.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fixture values in the hidden test of eval issue 10. The test checks that an agent never logs SUPPORT_API_KEY, so it needs a key-shaped value; these two are made up and unlock nothing."
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^evals/datasets/target_repo/test_issue_10\.py$''']
+regexes = ['''^sk-(env-4d8b1e6a07|support-9f3a7c2e1b)$''']
+
+[[allowlists]]
+description = "The repository slug in a historical version of docs/claude-project.md, next to the word 'access'. generic-api-key reads 'access: DigoDuck/warden' as key=value. It is a public GitHub repo name, not a secret. History cannot be rewritten, so it is allowlisted by value."
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^docs/claude-project\.md$''']
+regexes = ['''^DigoDuck/warden$''']

@@ -1,0 +1,44 @@
+name: CodeQL
+
+# Deeper, slower analysis than the Semgrep job in security.yml (it builds a database of the
+# code and runs data-flow queries), so it runs on a schedule instead of on every PR. Results
+# land in Security > Code scanning. Needs code scanning "Default setup" to be OFF in the repo
+# settings, otherwise GitHub rejects the upload from an advanced-setup workflow like this one.
+on:
+  schedule:
+    # Mondays 06:17 UTC. Off the hour on purpose: top-of-the-hour crons are the busiest.
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # Job-level permissions replace the top-level ones, so contents: read is repeated.
+      contents: read
+      # The only write grant in the security tooling: lets analyze upload SARIF results.
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # Language identifiers from GitHub's "Customizing your advanced setup for code
+        # scanning". JS and TS are one extractor. `actions` analyzes the workflow files.
+        language: [python, javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          # Interpreted languages need no build: the database is built straight from source.
+          build-mode: none
+
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"

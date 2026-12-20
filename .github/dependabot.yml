@@ -1,0 +1,60 @@
+# Weekly version updates. Grouped so one ecosystem opens one PR instead of one per package.
+# Security updates (advisory-driven) are separate from this file and still open on their own.
+version: 2
+
+updates:
+  # backend/uv.lock. `uv` is a native Dependabot ecosystem, no pip fallback needed.
+  - package-ecosystem: uv
+    directory: /backend
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      backend-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    # Majors are not grouped: each one can break the API and deserves its own PR.
+
+  # frontend/package-lock.json. package.json pins exact versions, so Dependabot bumps the pins.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      frontend-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # uses: lines in .github/workflows. Needed because every action is pinned by commit SHA,
+  # which never moves on its own; Dependabot updates the SHA and the version comment together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(ci)"
+    # One group for everything, majors included, unlike uv and npm above: an action major is
+    # a runtime or input bump with a short changelog, and the PR is still reviewed before
+    # merge. The pinned SHA and the version comment move together in that single PR.
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # FROM lines of the three images the repo builds.
+  - package-ecosystem: docker
+    directories:
+      - /backend
+      - /frontend
+      - /sandbox-images/python
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(docker)"
+    # Grouped like github-actions above, majors included: base image tags are pinned by hand
+    # to a major or minor line, so each PR is a small, reviewed tag change.
+    groups:
+      docker-images:
+        patterns: ["*"]
