@@ -4,6 +4,9 @@ Two providers, one code path. `--provider fake` replays a script and costs nothi
 `--provider anthropic` calls the real API and spends money, which is why the budget
 ceiling below is low and explicit.
 
+Without `--provider` the provider comes from `WARDEN_PROVIDER` (default fake); the Makefile
+targets pass it explicitly.
+
 Week 1 runs the loop in this process. Week 2 moves it behind the queue and a worker.
 """
 

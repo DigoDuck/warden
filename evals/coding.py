@@ -389,7 +389,8 @@ def provider_factories(
 ) -> Callable[[Item], Callable[[], ModelProvider] | None]:
     """How each item gets its model. The returned function gives None for "this item cannot
     run with this provider" (a fake item without a script). Raises SystemExit up front, before
-    anything touches the database or the daemon, when the real provider has no key."""
+    anything touches the database or the daemon, when the provider cannot run: no key, an unpriced
+    or zero-priced model, or a missing fake script."""
     settings = get_settings().model_copy(update={"warden_provider": kind})
     if kind == "fake":
 
