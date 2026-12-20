@@ -11,7 +11,7 @@ COPY backend/ ./
 RUN uv sync --locked --no-dev && uv run --no-sync python -m warden.api.openapi_export > /openapi.json
 
 # 2. Types + static build. `vite build` directly: `npm run build` would re-run gen:api (uv).
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
