@@ -20,11 +20,14 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same PR makes the older run's result irrelevant, so PR runs are
-# cancelled. Runs on main are never cancelled: two quick merges must each leave a result,
-# otherwise the first main commit would have no security verdict at all.
+# A newer push to the same PR makes the older run's result irrelevant, so PR runs share one
+# group per PR branch and the newer cancels the older. github.head_ref exists only on
+# pull_request events; everywhere else (push to main, schedule, manual run) the group falls
+# back to the run id, which is unique, so those runs never share a group and none is ever
+# cancelled or replaced while pending. Two quick merges each get their own security verdict.
+# (Group names are prefixed so they cannot collide with another workflow's.)
 concurrency:
-  group: security-${{ github.workflow }}-${{ github.ref }}
+  group: security-${{ github.head_ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
