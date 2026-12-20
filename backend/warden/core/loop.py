@@ -27,7 +27,7 @@ from warden.core import approvals, cancel, events, queue
 from warden.core.replay import ApprovalOutcome, ResumeState
 from warden.identity import broker
 from warden.identity.jwt import KeyPair
-from warden.models import Evidence, Task, TaskEvent, User, Verdict
+from warden.models import Evidence, ModelCall, Task, TaskEvent, User, Verdict
 from warden.plan.planner import Planner, plan_message
 from warden.policy.engine import Decision, Effect, Policy, PolicyContext, UserRef, combine
 from warden.providers.base import (
@@ -1734,5 +1734,37 @@ async def _finish(
 async def fail_after_internal_error(
     session: AsyncSession, task_id: UUID, holder: str, *, reason: str
 ) -> RunResult | None:
-    """Close a task whose run raised something the loop does not handle (ADR-035)."""
-    return None
+    """Close a task whose run raised something the loop does not handle (ADR-035).
+
+    The caller is the worker's last-resort guard, and it has no `run_task` state left (that
+    frame is gone), so everything is read back from what was committed: the task row, the
+    cost of its `model_calls`, and how many iterations it started. Only a task that is still
+    RUNNING or VERIFYING is closed. A terminal task is already decided, and a task parked in
+    WAITING_APPROVAL belongs to a human; either way this returns None and touches nothing.
+
+    It never swallows anything. `_finish` fences its commit with the lease, so a worker that
+    lost the task gets `queue.LeaseLost`, and a database that is down raises its own error.
+    Both reach the caller, which is what lets the worker die instead of reclaiming the task
+    after the lease and repeating a call that was already paid for.
+    """
+    # populate_existing: a stale identity-map copy must not hide a status that changed.
+    task = await session.get(Task, task_id, populate_existing=True)
+    if task is None or task.status not in ("RUNNING", "VERIFYING"):
+        return None
+    spent = await session.scalar(
+        select(func.coalesce(func.sum(ModelCall.cost_usd), 0)).where(ModelCall.task_id == task_id)
+    )
+    iterations = await session.scalar(
+        select(func.count())
+        .select_from(TaskEvent)
+        .where(TaskEvent.task_id == task_id, TaskEvent.type == events.ITERATION_STARTED)
+    )
+    return await _finish(
+        session,
+        task,
+        "FAILED",
+        int(iterations or 0),
+        Decimal(spent or 0),
+        holder,
+        reason=reason,
+    )
