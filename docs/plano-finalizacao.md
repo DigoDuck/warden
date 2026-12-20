@@ -39,6 +39,22 @@ afirmações do currículo são verdadeiras e têm número medido com data, data
 | Visual | Manter a identidade, densificar e padronizar cedo; telas novas já nascem no padrão | minha recomendação |
 | Idioma da UI | Português (convenção do repo). Decisão final na abertura da Fase 1: se o alvo for vaga internacional, trocar para inglês durante a reforma das telas, que é o momento mais barato | a decidir |
 
+## Desvios do briefing já decididos
+
+O briefing e o plano de 12 semanas descrevem o desenho original. Estas decisões já tomadas o
+mudaram; cada passagem afetada tem uma nota "Atualização" logo abaixo, e esta tabela é o resumo.
+
+| Decisão | ADR | O que o briefing ou o plano dizia | O que vale hoje |
+|---|---|---|---|
+| Quem publica o PR | ADR-028 | O agente chama `github.open_pr` dentro do loop, antes do verdict (briefing §22 item 9, §23, §42, §46 casos 3 e 12; plano, semanas 4 e 5) | O agente não tem a tool. Depois de um verdict que aprova, o control plane propõe o PR com o diff verificado e pede aprovação humana |
+| Rejeitar a publicação | ADR-022, ADR-028 | Rejeitar injeta erro e o loop continua, ou cancela "conforme a regra" (briefing §24 item 4; plano, semana 3) | Rejeitar chamada do agente injeta erro (sem configuração por regra). Rejeitar a publicação encerra a tarefa CANCELLED, com a nota no `task.finished` |
+| Timeout de aprovação | ADR-022 | Aprovação expira (por exemplo em 24 h) e cancela a tarefa (briefing §24 item 5) | Não há timeout: a aprovação só sai de `pending` por decisão ou por cancelamento |
+| Independência do reviewer | ADR-010 | "Modelo diferente ou prompt diferente" (briefing §22 item 8) | Independência de contexto: o reviewer não recebe o relato do coder e usa o mesmo provider. Outro modelo para o reviewer fica para o router (Fase 2) |
+| Selos de proveniência | ADR-010 | Evidência "verified", resumos gerados "generated"; o plano põe o verdict ao lado do "verified" (briefing §28; plano, semana 5) | Resumo do coder e verdict são "Gerado"; só a evidência calculada pelo control plane é "Verificado" |
+| Papel na policy | ADR-030 | `agent.role: worker` na regra `write-source` (briefing §17, §26) | `user.role`, o papel de quem submeteu a tarefa. `agent.role` não existe na engine; a Fase 5 decide o modelo de papéis (trilha 5.2) |
+| Papel de aprovador | ADR-030, ADR-020 | Papel `approver` e `separation_of_duties` (briefing §24 item 6) | Quem decide é quem tem o escopo `approvals:decide`; não há papel `approver` nem separação de funções no código |
+| Planner | ADR-031 | Planner → Worker → Verifier → PR, sem dizer se o plano é gate (briefing §8, §23) | O plano é conselho: malformado não derruba a tarefa, entra no contexto do coder como sugestão não verificada |
+
 ## Como as fases rodam
 
 - **Um plano curto por fase** (plan mode), com spec por trilha. Itens CORE (dinheiro, auth,
