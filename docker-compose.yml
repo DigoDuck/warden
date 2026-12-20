@@ -1,6 +1,6 @@
 # `docker compose up` from a clean clone: db, migrations, signing key, api, worker and UI,
-# with FakeProvider unless WARDEN_PROVIDER says otherwise. Host ports are variables because the usual ones are taken
-# on a dev box (see .env.example).
+# with FakeProvider unless WARDEN_PROVIDER says otherwise. Host ports are variables because the
+# usual ones are taken on a dev box (see .env.example).
 
 x-backend: &backend
   build:
@@ -12,6 +12,10 @@ x-backend: &backend
     # beat the .env file in pydantic-settings, so a localhost URL there cannot leak in.
     DATABASE_URL: postgresql+asyncpg://warden:warden@db:5432/warden
     JWT_PRIVATE_KEY_PATH: /keys/jwt-private.pem
+    # print() to a pipe is block-buffered, and a container has no tty. Without this the worker's
+    # startup and spend-cap lines (the way to learn why queued tasks are not starting) reach
+    # `docker compose logs` late or never.
+    PYTHONUNBUFFERED: "1"
     # api (refuses new submissions with 429) and worker (stops claiming) must read ONE cap, so
     # it lives in the shared anchor. The default equals the Settings default: Compose turns an
     # unset `${VAR:-}` into an empty string, which pydantic rejects as an invalid number.
@@ -105,7 +109,8 @@ services:
       # Provider, model and secrets: only the worker spends money or talks to GitHub, so only
       # it holds them (the api gets the cap and nothing else). Values come from the shell or
       # the root .env at `up` time and live only in the running container's environment, never
-      # in an image: .dockerignore keeps .env out of every build context. Each default equals
+      # in an image: the root .dockerignore excludes .env files at any depth from the repo-root
+      # build context that backend/ and frontend/ are built from. Each default equals
       # the Settings default (tests/test_compose.py pins that), because an unset `${VAR:-}`
       # becomes an empty string and pydantic reads an empty WARDEN_PROVIDER as invalid.
       WARDEN_PROVIDER: ${WARDEN_PROVIDER:-fake}
