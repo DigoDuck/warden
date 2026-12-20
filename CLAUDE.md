@@ -11,19 +11,22 @@ Fonte de verdade do escopo, neste repo:
 
 - `docs/briefing.md` — produto, arquitetura, módulos, stack, modelo de dados, policy, decisões fechadas.
 - `docs/plano-12-semanas.md` — semana a semana, com checklist "Pronto quando" verificável por comando.
+- `docs/plano-finalizacao.md` — plano de execução atual: oito fases até a `v1.0.0`. Substitui a ordem das
+  semanas 7 a 12; as checklists "Pronto quando" do plano de 12 semanas continuam valendo.
 - `docs/adr/` — toda decisão não óbvia vira ADR no mesmo dia.
 - `docs/journal.md` — 5 linhas por semana, na sexta.
 
 **Antes de propor escopo, ler a checklist "Pronto quando" da semana corrente.** O maior risco do
-projeto não é técnico, é nunca chegar a "pronto" por tentar fazer tudo. Itens marcados `[EVO]` ou
-`[ADV]` no briefing estão fora do núcleo: não implementar sem pedido explícito.
+projeto não é técnico, é nunca chegar a "pronto" por tentar fazer tudo. Itens `[EVO]` do briefing
+que o `docs/plano-finalizacao.md` agenda estão autorizados por ele; os demais `[EVO]` e todos os `[ADV]`
+estão fora do núcleo: não implementar sem pedido explícito.
 
 ## Decisões fechadas (não reabrir sem motivo novo)
 
 - Agent loop próprio. **Sem LangChain/LangGraph.**
 - PostgreSQL como fila (`FOR UPDATE SKIP LOCKED`) e event store. Sem Redis no MVP.
 - Policy engine própria em YAML: default deny, efeito mais restritivo vence.
-- Sandbox Docker sem rede. Toda saída externa é tool do gateway MCP.
+- Sandbox Docker sem rede. Toda saída externa é tool do gateway MCP (hoje é `tools/gateway.py`; o protocolo MCP chega na Fase 3 do roadmap).
 - Secret broker: o modelo nunca vê credencial. JWT RS256 curto por run, revogável por `jti`.
 - `FakeProvider` (roteiro YAML) é a base dos testes e dos behavioral evals no CI.
 - Dois providers: Anthropic nativo + OpenAI-compatible (cobre Ollama, vLLM, OpenRouter).

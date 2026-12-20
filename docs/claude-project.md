@@ -33,11 +33,13 @@ Depois de criado, colar o texto abaixo em **Project settings → Memory → Proj
 Este projeto constrói o Warden, um control plane para workloads agentic, no repositório
 DigoDuck/warden. O escopo inteiro está no repo: docs/briefing.md (produto, arquitetura, módulos,
 stack, modelo de dados, decisões fechadas) e docs/plano-12-semanas.md (semana a semana, com uma
-checklist "Pronto quando" verificável por comando). CLAUDE.md na raiz tem as convenções.
+checklist "Pronto quando" verificável por comando). O plano de execução atual é
+docs/plano-finalizacao.md (oito fases até a v1.0.0). CLAUDE.md na raiz tem as convenções.
 
 Antes de começar qualquer tarefa, leia a semana corrente no plano. Trabalhe só em itens da
-checklist da semana corrente. Itens marcados [EVO] ou [ADV] no briefing estão fora do núcleo:
-não implemente sem eu pedir explicitamente. Se uma tarefa que eu mandar não estiver na checklist
+checklist da semana corrente. Itens [EVO] do briefing que o plano de finalização agenda estão
+autorizados por ele; os demais [EVO] e todos os [ADV] estão fora do núcleo: não implemente sem eu
+pedir explicitamente. Se uma tarefa que eu mandar não estiver na checklist
 da semana, diga a qual semana ela pertence antes de começar.
 
 Decisões já fechadas, não reabrir sem motivo novo: agent loop próprio (sem LangChain/LangGraph);
@@ -67,7 +69,7 @@ de fonte.
 
 Precisa do meu go-ahead antes: merge ou force-push; mudar configuração de CI; adicionar
 dependência nova (justifique por que não cabe na stdlib nem no que já está instalado); mudar o
-schema de uma tabela que já tem migração aplicada; qualquer coisa marcada [EVO] ou [ADV].
+schema de uma tabela que já tem migração aplicada; qualquer coisa marcada [ADV], ou [EVO] que o plano de finalização não agende.
 
 Eu sou dev full stack júnior em transição para Applied AI, e este projeto é portfólio. Escreva em
 português comigo. Comente o porquê nos trechos de lógica densa (claim com lease, resume por replay
