@@ -589,3 +589,15 @@ async def test_a_task_parked_for_approval_is_an_error_never_a_score(
     client = docker.from_env()
     with pytest.raises(docker.errors.NotFound):
         client.volumes.get(workspace_volume_name(str(task_id)))
+
+
+def test_the_metrics_table_names_the_configured_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The metrics row must name the model the run really used, which is WARDEN_MODEL now.
+    monkeypatch.setenv("WARDEN_MODEL", "claude-sonnet-5")
+    get_settings.cache_clear()
+    try:
+        assert coding._model_name("anthropic") == "claude-sonnet-5"
+    finally:
+        get_settings.cache_clear()
