@@ -77,6 +77,9 @@
 **Pronto quando:**
 - [x] tool executada por token expirado ou sem scope falha com 401/403 e gera evento de audit (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
 - [x] round trip de aprovação via API: tarefa pausa, aprovar retoma do checkpoint, rejeitar injeta erro e o loop continua (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
+
+> **Atualização (ADR-022, set/2026, e ADR-028, out/2026):** "rejeitar injeta erro e o loop continua" vale para chamadas do agente. A rejeição da publicação do PR, feita pelo control plane depois do verdict, encerra a tarefa como CANCELLED.
+
 - [x] `UPDATE audit_log SET ...` como `warden_app` falha por permissão (teste de integração) (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
 - [x] teste adultera uma linha via superuser e `/audit/verify` aponta o índice quebrado (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
 - [ ] `grep` em logs e em `task_events` não encontra o token do GitHub (pendente, ver `docs/auditoria-semanas-1-5.md`)
@@ -100,6 +103,9 @@
 **Pronto quando:**
 - [x] submeter tarefa na UI, ver eventos chegando ao vivo, ver deny inline com a regra (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
 - [x] aprovar `open_pr` na Decision Queue retoma a tarefa e o card some (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
+
+> **Atualização (ADR-028, out/2026):** o item aprovado é a publicação proposta pelo control plane (`publish-<task_id>`), não uma chamada feita pelo agente.
+
 - [x] `tsc --noEmit`, ESLint e Vitest verdes no CI (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
 - [x] navegação por teclado funciona nas duas telas principais (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
 
@@ -118,13 +124,22 @@
 - `verify/runner.py`: pytest, ruff, mypy, diff stats → `evidence`.
 - `verify/reviewer.py`: reviewer com prompt independente → `verdict` (passed, findings).
 - Tool server-side `github.open_pr` via broker; PR com relatório Markdown (plano, diff stat, evidência, custo, verdict, link do trace futuro).
+
+> **Atualização (ADR-028, out/2026):** o agente não tem a tool; o control plane a chama depois de um verdict que aprova, com o diff verificado, e o relatório do PR é montado por ele.
+
 - `examples/target-repo` com CI próprio (ruff + pytest) e 10 issues escritas como specs.
 - Task Detail: abas Diff, Tests/Evidence, Decision (verdict).
 - ADR-010 (verificação independente e definição de sucesso).
 
 **Pronto quando:**
 - [ ] uma issue do repo de exemplo vira PR aberto por agente, com relatório, e o CI do repo alvo passa (pendente, ver `docs/auditoria-semanas-1-5.md`)
+
+> **Atualização (ADR-028, out/2026):** o PR é aberto pelo control plane (fase de publicação), não pelo agente.
+
 - [x] verdict é gravado separado do resumo do coder; UI mostra os dois com selos "generated" e "verified" (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
+
+> **Atualização (ADR-010, out/2026):** o selo "Gerado" vale para o resumo do coder e para o verdict; "Verificado" é só da evidência calculada pelo control plane.
+
 - [x] rodar a mesma tarefa duas vezes com a mesma `Idempotency-Key` não abre dois PRs (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
 - [x] PR rejeitado na Decision Queue fecha a tarefa como CANCELLED com nota no audit (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
 

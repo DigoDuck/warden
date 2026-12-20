@@ -14,6 +14,7 @@ Em construção. Fonte de verdade do escopo:
 
 - [`docs/briefing.md`](docs/briefing.md) — produto, arquitetura, stack e decisões fechadas.
 - [`docs/plano-12-semanas.md`](docs/plano-12-semanas.md) — plano de execução, semana a semana.
+- [`docs/plano-finalizacao.md`](docs/plano-finalizacao.md): plano atual: oito fases até a `v1.0.0`.
 - [`docs/metrics.md`](docs/metrics.md) — o que já foi medido de verdade (behavioral evals hoje;
   capability evals quando a chave da Anthropic chegar).
 - [`docs/adr/`](docs/adr/) — decisões não óbvias, uma por arquivo.
@@ -60,9 +61,10 @@ make evals-behavioral        # os 12 casos comportamentais do briefing §46, sem
 `policy.decided`, `tool.executed`, ...): é a mesma trilha que a UI e o `/audit` leem depois, não
 um resumo à parte. `make evals-behavioral` roda o mesmo tipo de tarefa 12 vezes, cada uma
 provando um comportamento específico (nega segredo, respeita cancelamento, para no orçamento,
-sobrevive a um crash real do worker, redige argumento com cara de segredo, ...); 3 dos 12 ficam
-`pending` porque dependem de features fora do escopo desta trilha (manifesto de capacidades,
-ciclo de vida do agente, policy com estado) — ver `evals/datasets/behavioral_v1.yaml`.
+sobrevive a um crash real do worker, redige argumento com cara de segredo, ...); 2 dos 12 ficam
+`pending` porque dependem de features que ainda não existem (o caso 4, `tool-outside-manifest-denied-and-incident`,
+precisa de manifesto de capacidades e de registro de incidentes; o caso 9, `revoked-agent-cannot-claim`, do
+ciclo de vida do agente); ver `evals/datasets/behavioral_v1.yaml`.
 
 Para ver o control plane decidindo em tempo real pela UI (a mesma tarefa acima, mas com API,
 frontend e um passo de aprovação humana no meio): [`examples/walkthrough/README.md`](examples/walkthrough/README.md).

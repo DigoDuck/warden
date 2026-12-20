@@ -1,8 +1,10 @@
 # Frontend do Warden
 
-Base de ferramental da Semana 4 (`docs/plano-12-semanas.md`), **sem decisão de design**: telas
-simples, sem estilo, só funcionais. Uma skill de design cuida da aparência numa onda futura, por
-isso não há paleta, fonte ou kit de componentes aqui.
+Frontend do control plane (Vite + React + TypeScript). A base de ferramental veio na Semana 4
+(`docs/plano-12-semanas.md`, ADR-023), sem decisão visual; a identidade visual veio depois, e vive no
+`DESIGN.md` da raiz (tokens de cor, tipografia, espaçamento, ícones e acessibilidade), aplicada
+pelo ADR-024. Há paleta e fontes (Fira Sans e Fira Code, self-hosted), mas **não há kit de
+componentes** (shadcn ou outro): os componentes são próprios.
 
 ## Rodar localmente
 
@@ -32,8 +34,9 @@ gera o tipo novo, e um uso incompatível quebra o `tsc --noEmit` na hora.
 O cliente chama a API na mesma origem, sob `/api`, e o `server.proxy` do `vite.config.ts`
 repassa para o backend em `http://127.0.0.1:8000` (o que `make api` sobe) tirando o
 prefixo. Motivo: o backend não tem CORS, então uma chamada direta de `:5173` para `:8000`
-morre no preflight do navegador. Em produção o Caddy (Semana 12) faz o mesmo papel;
-`VITE_API_BASE_URL` sobrescreve a base se precisar.
+morre no preflight do navegador. No `docker compose up` o container `frontend` já faz o mesmo papel com Caddy (`frontend/Caddyfile`, que serve o
+build estático e repassa `/api` para a `api`); TLS e domínio público ficam para a Fase 6 do
+`docs/plano-finalizacao.md`. `VITE_API_BASE_URL` sobrescreve a base se precisar.
 
 `src/api/client.ts` é um wrapper fino sobre `fetch`, tipado a partir de `schema.d.ts`: anexa
 o bearer token (ver abaixo), e transforma qualquer resposta não 2xx em um `ApiError`
@@ -42,16 +45,18 @@ tipado em vez de deixar o chamador checar `response.status` manualmente.
 ## Autenticação de desenvolvimento
 
 Não existe `/auth/login` ainda (ADR-020). A tela "Configurações" pede que o usuário cole o
-token gerado por `make user-token email=... scopes="tasks:write tasks:read audit:read"` no
-backend. O token fica em `sessionStorage`, nunca em `localStorage`: é um token de dev colado
-à mão, válido só para a aba/janela atual, e não deve sobreviver a um "abrir em nova aba" nem
+token gerado por `make user-token email=... scopes="tasks:write tasks:read audit:read approvals:read
+approvals:decide" role=worker` no backend. Um usuário criado sem `role=worker` recebe o papel
+`user`, cujas tarefas só leem o repositório, e o comando nunca altera o papel de um usuário que
+já existe (ADR-030). O token fica em `sessionStorage`, nunca em `localStorage`: é um token de dev
+colado à mão, válido só para a aba/janela atual, e não deve sobreviver a um "abrir em nova aba" nem
 ser reaproveitado achando que ainda é válido depois de fechado o navegador. Uma resposta 401
 de qualquer chamada devolve o usuário a essa tela.
 
 ## Por que cada dependência não óbvia
 
 - **`@tailwindcss/vite`** em vez do PostCSS clássico: Tailwind v4 troca a configuração em
-  JS por um plugin de build; menos arquivo de config para uma base que ainda não tem tema.
+  JS por um plugin de build; menos arquivo de config.
 - **`openapi-typescript`**: gera tipos a partir do OpenAPI em vez de escrever `interface`
   manualmente para cada rota, a fonte de verdade fica no backend.
 - **`vitest` + `@testing-library/react` + `jsdom`**: mesma escolha do `docs/briefing.md`
@@ -62,5 +67,5 @@ de qualquer chamada devolve o usuário a essa tela.
   (`typescript: '>=4.8.4 <6.1.0'` no `peerDependencies`).
 - **`react`/`react-dom` fixados em `18.3.x`**: a stack do briefing pede React 18, não a
   major mais recente do registry.
-- Nenhum kit de UI (shadcn ou outro) foi instalado: decisão deliberada desta onda, ver
-  primeira frase deste README.
+- Nenhum kit de UI (shadcn ou outro) foi instalado: decisão deliberada, mantida no ADR-024; os tokens do
+  `DESIGN.md` mais o Tailwind v4 cobrem as telas atuais.

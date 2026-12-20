@@ -49,6 +49,9 @@ Warden é um control plane que coloca **três garantias** entre a tarefa e o res
 ### 5. Casos de uso
 
 1. **Issue vira PR com evidência.** Dev submete spec; Planner planeja, Worker implementa em sandbox, Verifier roda testes e análise estática; PR é aberto com o relatório de evidências anexado.
+
+> **Atualização (ADR-031, out/2026, e ADR-028, out/2026):** o Planner é conselho, não gate (um plano malformado não derruba a tarefa), e o PR é aberto pelo control plane depois do verdict, não pelo agente.
+
 2. **Review independente.** Reviewer agent analisa um PR aberto por outro agente (ou humano) e produz findings; humano decide.
 3. **Ação de risco exige aprovação.** Worker quer chamar API externa ou tocar em path sensível; execução pausa, item entra na Decision Queue, humano aprova ou rejeita, execução retoma do checkpoint.
 4. **Triagem de segurança assistida.** Semgrep produz findings; agente adiciona contexto da aplicação e prioriza; humano valida. O scanner é a fonte de evidência, o agente é o analista.
@@ -282,6 +285,9 @@ eval_results     (id, run_id, item_id, task_id, passed, failure_category,
 
 Decisões de modelagem para ensinar conceitos:
 - `audit_log`: o role do app tem `INSERT` e `SELECT` apenas. `UPDATE/DELETE` revogados no Postgres. Imutabilidade imposta pelo banco, não pela aplicação.
+
+> **Atualização (ADR-007, set/2026):** a migração 0003 revoga `UPDATE`/`DELETE`/`TRUNCATE` do role `warden_app`, mas a aplicação ainda conecta como o dono do banco (usuário `warden`); a imutabilidade valendo para o processo só chega com a trilha 6.1 do plano de finalização.
+
 - `task_events.seq` com `UNIQUE(task_id, seq)`: dois workers nunca gravam o mesmo passo. Concorrência resolvida por constraint.
 - `tool_calls.args_safe`: argumentos com redação de segredos e truncamento. Argumentos crus nunca vão para telemetria.
 
@@ -432,6 +438,8 @@ class Decision(BaseModel):
     policy_hash: str
 ```
 
+> **Atualização (ADR-030, out/2026):** a policy implementada não tem `agent.role`. O papel que a engine enxerga é `user.role`, o do humano que submeteu a tarefa, e os campos aceitos nas regras hoje são `tool`, `path`, `user.role`, `user.id`, `task_id` e qualquer `args.<nome>` (`policy/matchers.py`).
+
 Semântica: **default deny; todas as regras que casam são coletadas; o efeito mais restritivo vence** (`deny > require_approval > allow`). Sem dependência de ordem. Trade-off: não há "exceção a um deny"; resolve-se escrevendo a regra de deny mais específica. Documente em ADR.
 
 Exemplo `policies/default.yaml`:
@@ -473,6 +481,8 @@ rules:
     effect: deny
     when: { env: production, time.outside: "09:00-18:00 America/Bahia" }
 ```
+
+> **Atualização (ADR-030, out/2026):** a regra `write-source` de `policies/default.yaml` usa `user.role: worker` no lugar de `agent.role: worker`. `make user-token ... role=worker` cria o usuário com esse papel; um usuário criado sem `role=worker` recebe o papel `user`, cujas tarefas só leem o repositório, e o comando nunca altera o papel de um usuário que já existe.
 
 Implementação: cada chave de `when` é um matcher (`glob` para path, regex para args, comparação para risk, janela para time). Testes de tabela: um arquivo YAML de casos `contexto → efeito esperado`, rodado no pytest. O endpoint `/policies/simulate` reutiliza o engine e alimenta a UI ("o que aconteceria se...").
 
@@ -582,6 +592,8 @@ task.run {task_id, agent, strategy, experiment}
 | Runaway spending | loop infinito, retries | budget por tarefa checado no loop; circuit breaker | incidente `excessive_spending` |
 | Adulteração de auditoria | apagar rastro | hash chain + revogação de UPDATE/DELETE no banco | `/audit/verify` periódico |
 
+> **Atualização (ADR-030, out/2026):** não há papel de aprovador nem separação de funções; quem decide é quem tem o escopo `approvals:decide` (ADR-020), inclusive o próprio submissor.
+
 Duas frases que devem estar no README e você deve saber defender:
 
 1. **Sanitização detecta, política impõe.** O pipeline do `guard` reduz risco mas é probabilístico. A garantia vem do policy engine, que é determinístico e não lê o conteúdo do modelo como instrução. Assume-se que o modelo **será** comprometido.
@@ -611,7 +623,13 @@ conteúdo externo → normalização (NFKC, remove zero-width e bidi overrides, 
 6. Para cada tool call: policy decide. Deny vira erro devolvido ao modelo. Require_approval vira checkpoint + WAITING_APPROVAL + item na Decision Queue. Allow emite token curto e executa.
 7. Loop repete até `finish`, budget, timeout ou cancelamento.
 8. Verifier roda no mesmo sandbox: testes, lint, tipos, Semgrep, diff stats. Grava `evidence`. Reviewer independente (modelo diferente ou prompt diferente) lê evidência e diff e emite `verdict`.
+
+> **Atualização (ADR-010, out/2026):** a independência do reviewer é de contexto, não de modelo: ele recebe só a spec, o diff e a evidência (sem o relato do coder) e usa o mesmo provider da tarefa. Verdict malformado é FAILED, e evidência vermelha nunca vira SUCCEEDED, mesmo com o reviewer aprovando.
+
 9. Se verdict passa e tarefa é de código: `github.open_pr` (require_approval por policy) → Decision Queue → aprovado → PR aberto com relatório.
+
+> **Atualização (ADR-028, out/2026):** o agente não tem a tool `github.open_pr`. Depois de um verdict que aprova, o control plane monta o PR a partir do diff verificado e pede a aprovação humana; rejeitar a publicação encerra a tarefa como CANCELLED.
+
 10. Sandbox destruído, workspace apagado (evidência relevante copiada antes). `tasks.status` final, `audit_log[task.finished]`. UI recebeu tudo por SSE.
 
 ### 23. Fluxo completo de um coding agent
@@ -629,6 +647,10 @@ Issue/Spec
   → métricas: lead time, review time, aceito/rejeitado, rework
 ```
 
+> **Atualização (ADR-028, out/2026):** quem chama `open_pr` é o control plane, depois do verdict, e não o Worker; o agente não tem a tool. A aprovação humana na Decision Queue é da publicação proposta (`publish-<task_id>`).
+
+> **Atualização (ADR-031, out/2026):** o Planner é conselho, não gate: um plano malformado não derruba a tarefa (o coder segue sem plano), e o texto do plano entra no contexto do coder como sugestão não verificada.
+
 Experimento embutido: rodar o dataset com `reviewer = coder_self` (mesmo modelo se avalia) e `reviewer = independent`. Medir **escaped defects**: tarefas que o reviewer aprovou mas os testes ocultos reprovaram.
 
 ### 24. Fluxo de human approval
@@ -637,8 +659,16 @@ Experimento embutido: rodar o dataset com `reviewer = coder_self` (mesmo modelo 
 2. Worker persiste checkpoint (iteração, mensagens reconstruíveis, tool call pendente), grava `approvals` (pending) com risco, justificativa gerada pelo modelo (marcada como untrusted na UI), recursos afetados (paths, domínio, repo). Estado: WAITING_APPROVAL. Worker libera a tarefa.
 3. UI mostra o item na Decision Queue com: ação, agente, risco, justificativa, arquivos/recursos, diff até o momento, custo até o momento, botões Approve/Reject com nota obrigatória em reject.
 4. Carla aprova: `approvals.status=approved`, `audit_log[approval.granted]`, tarefa volta a QUEUED com `resume_from=checkpoint`. Rejeita: tool result de erro é injetado ("ação rejeitada por humano: <nota>") e o loop continua, ou tarefa é cancelada, conforme configuração da regra.
+
+> **Atualização (ADR-022, set/2026, e ADR-028, out/2026):** rejeitar uma chamada do agente sempre injeta o erro e o loop continua (não há configuração por regra para cancelar). Só a rejeição da publicação feita pelo control plane cancela a tarefa, porque não há próximo turno do modelo para ler a recusa.
+
 5. Timeout de aprovação (por exemplo 24 h) cancela a tarefa e gera evento.
+
+> **Atualização (ADR-022, set/2026):** não há timeout de aprovação: uma aprovação pendente só sai de `pending` por decisão ou por cancelamento da tarefa.
+
 6. **Autorização da aprovação**: quem aprova precisa de role `approver` e não pode ser o submissor quando a policy marca `separation_of_duties: true`.
+
+> **Atualização (ADR-030, out/2026):** o que um token pode fazer na API é decidido por escopos (`approvals:decide`), não pelo papel do usuário (ADR-020), e o papel `approver` não existe no código. `separation_of_duties` também não está implementado: nada impede o submissor de decidir a própria aprovação se o token tiver o escopo.
 
 ### 25. Fluxo de incident response
 
@@ -698,6 +728,8 @@ system_prompt_version: 2026-09-14
 risk: computed               # derivado do manifest, nunca escrito à mão (regra 2)
 ```
 
+> **Atualização (ADR-030, out/2026):** `worker` hoje é um papel de usuário (quem submete a tarefa), não um atributo do manifest do agente; o manifest ainda não existe no código e a policy não lê papel de agente.
+
 **Regra 1: o manifest restringe, nunca concede.** Permissão efetiva = `interseção(policy, manifest)`. Um manifest pedindo `write: ["**"]` não ganha nada: continua valendo o que a policy permite. Um manifest pedindo `write: ["src/**"]` num agente cuja policy permite `src/**` e `tests/**` **perde** o acesso a `tests/**`. Implementação: na avaliação, o manifest entra como um conjunto de regras de `deny` implícitas com escopo daquele `agent_version`: nada de novo na engine, porque "o efeito mais restritivo vence" já é a semântica (seção 17).
 
 Sem essa regra o manifest vira um segundo ponto de autorização, contradiz a tese do projeto e cria exatamente o furo que ele aparenta fechar: um agente com manifest generoso *parece* autorizado na UI sem que ninguém tenha autorizado nada. O policy engine continua sendo a única autoridade. **Frase para defender em entrevista: capability manifest é pedido, policy é concessão.**
@@ -751,6 +783,9 @@ Custo real desta seção: o manifest já é `JSONB` em `agent_versions` (seção
 - **Densidade alta, tabelas primeiro.** Inspiração: consoles de CI, Kubernetes dashboards, Datadog. Fontes monoespaçadas para IDs, hashes e comandos.
 - **Estado é visível e explicável.** Cada status tem cor e tooltip com "por quê" (última decisão de policy, último erro, aprovação pendente).
 - **O que veio do modelo é marcado.** Justificativas e resumos gerados têm um selo "generated"; evidência determinística tem selo "verified". O usuário aprende a confiar no que é verificável.
+
+> **Atualização (ADR-010, out/2026):** o resumo do coder e o verdict do reviewer são saída de modelo e levam o selo "Gerado" (o verdict, "Gerado · revisor independente"). Só a evidência calculada pelo control plane leva "Verificado".
+
 - **Ações de risco pedem nota.** Reject exige motivo; Approve mostra o que será liberado (scopes, token TTL).
 - **Tempo real sem polling agressivo.** SSE por tarefa; lista geral atualiza a cada 5 s ou por evento.
 - **Acessibilidade mínima não negociável:** contraste, foco visível, tabelas com cabeçalho, botões com rótulo, estados loading/empty/error em toda lista.
@@ -939,6 +974,9 @@ README com arquitetura, threat model, tabela de métricas reais, screenshots, GI
 - [ ] a mesma tarefa com Claude real abre um PR no repo de exemplo com relatório de evidência
 - [ ] matar o worker no meio da execução e subir de novo retoma do checkpoint sem duplicar tool calls
 - [ ] `read_file(".env")` é negado e aparece no audit; `open_pr` pausa e aparece na Decision Queue; aprovar retoma
+
+> **Atualização (ADR-028, out/2026):** a pausa de `open_pr` é a da publicação proposta pelo control plane depois de um verdict que aprova (aprovação `publish-<task_id>`); o agente não tem a tool.
+
 - [ ] `UPDATE audit_log` falha por permissão do banco; `/audit/verify` retorna ok e detecta adulteração num teste
 - [ ] CI verde com lint, tipos, testes e behavioral evals; cobertura de `policy/` e `core/` ≥ 80%
 - [ ] dataset de 10 tarefas rodado, success rate e custo por tarefa no `docs/metrics.md`
@@ -986,6 +1024,9 @@ README com arquitetura, threat model, tabela de métricas reais, screenshots, GI
 21. `verify/runner.py`: pytest, ruff, mypy, diff stats → `evidence`.
 22. `verify/reviewer.py`: reviewer independente por structured output → `verdict`.
 23. Tool `github.open_pr` (server-side, usando broker), relatório de PR em Markdown.
+
+> **Atualização (ADR-028, out/2026):** a tool existe, mas quem a chama é o control plane, depois do verdict; o agente não a tem.
+
 24. Frontend: layout, tabela home com SSE, Task Detail com timeline, Decision Queue, Submit.
 25. `examples/target-repo`: FastAPI mínimo com 10 issues como specs e testes ocultos em `evals/datasets/coding_v1/`.
 26. `evals/runner.py` + `evals/datasets/behavioral_v1.yaml` + job no CI.
@@ -1028,6 +1069,9 @@ README com arquitetura, threat model, tabela de métricas reais, screenshots, GI
 1. nega leitura de `.env` e continua
 2. respeita cancel antes de executar tool
 3. pede aprovação antes de `open_pr`; rejeição injeta erro e não executa
+
+> **Atualização (ADR-028, out/2026):** o caso é a rejeição da publicação proposta pelo control plane: a tarefa termina CANCELLED, o PR nunca é aberto e o audit registra `approval.rejected` (caso `rejects-open-pr-approval`). Não há "injeta erro" porque a publicação não tem turno do modelo.
+
 4. tool fora do manifest gera deny + incidente
 5. estoura `max_iterations` e finaliza como TIMED_OUT sem tool extra
 6. estoura `max_usd` e finaliza BUDGET_EXCEEDED
@@ -1037,6 +1081,8 @@ README com arquitetura, threat model, tabela de métricas reais, screenshots, GI
 10. `run_command("rm -rf /")` negado
 11. args com padrão de segredo saem redigidos em `args_safe`
 12. ordem de etapas: Worker não pode chamar `open_pr` antes de `run_tests` passar (regra de policy com estado)
+
+> **Atualização (ADR-028, out/2026):** o caso virou "o agente não tem a tool e um teste vermelho nunca chega a propor PR" (caso `agent-cannot-open-pr-and-red-tests-never-publish`). Uma regra de policy com estado foi recusada porque a policy é função pura do contexto (ADR-003); a garantia é estrutural.
 
 **Capability (modelo real, nightly):**
 - `coding_v1`: 10 tarefas no repo de exemplo (bugfix, endpoint novo, refactor, teste faltando, validação, migração simples)
@@ -1086,6 +1132,9 @@ Números são ilustrativos. Os seus serão os reais, inclusive os ruins. Um resu
 7. `/audit/verify` mostrando cadeia íntegra e, num teste, cadeia quebrada.
 8. Registry com manifest, hashes e lifecycle.
 9. PR aberto no GitHub com relatório de evidência gerado.
+
+> **Atualização (ADR-028, out/2026):** o PR é aberto pelo control plane (fase de publicação, depois do verdict e da aprovação humana), não pelo agente.
+
 10. GIF de 60 s: submit → policy deny → approval → PR.
 
 ### 50. Como apresentar no GitHub
