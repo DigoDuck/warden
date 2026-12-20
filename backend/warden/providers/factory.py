@@ -42,12 +42,21 @@ def build_provider_factory(
             # Everything that can be checked without spending is checked here, at startup, so a
             # misconfigured paid worker exits non-zero before it claims anything.
             key = settings.anthropic_api_key.get_secret_value()
-            if not key:
+            # strip(): a whitespace-only key is no key, and would only fail at the first
+            # (paid) call with a 401.
+            if not key.strip():
                 raise ProviderConfigError(_NO_KEY)
             # The price is checked BEFORE the first call: cost_usd() raising after the call
             # means a paid call with no model_calls row, invisible to the spend cap.
-            if settings.warden_model not in PRICES:
-                known = ", ".join(sorted(PRICES))
+            # A zero price (fake-model) counts as unpriced here too: its rows would cost 0 and
+            # never move the cap. `known` leaves those out so the message never offers them.
+            billable = {
+                name
+                for name, price in PRICES.items()
+                if price.input_per_mtok > 0 or price.output_per_mtok > 0
+            }
+            if settings.warden_model not in billable:
+                known = ", ".join(sorted(billable))
                 raise ProviderConfigError(
                     f"WARDEN_MODEL={settings.warden_model!r} has no price; known: {known}"
                 )
