@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from warden.identity import broker
 from warden.models import Evidence, ModelCall, PolicyDecision, TaskEvent, ToolCall, Verdict
 from warden.policy.engine import Decision
-from warden.providers.base import Completion
+from warden.providers.base import Completion, ProviderError
 from warden.providers.base import ToolCall as ProviderToolCall
 from warden.providers.pricing import billed_model, cost_usd
 
@@ -59,6 +59,9 @@ PUBLISH_SKIPPED = "publish.skipped"
 # validated `plan` or a `malformed_reason`, plus the call's `cost_usd`, which replay adds back
 # to the task's spend. Committed together with the planner's `model_calls` row.
 PLAN_RECORDED = "plan.recorded"
+# ADR-035: a model call that failed (a ProviderError after the provider client's own retries).
+# Committed with its `model_calls` row and `task.finished` by the loop's terminal checkpoint.
+MODEL_FAILED = "model.failed"
 
 _SENSITIVE_KEY_PARTS = ("token", "key", "secret", "password", "credential", "authorization")
 _MAX_ARG_CHARS = 2_000
@@ -186,6 +189,28 @@ async def add_model_call(
     session.add(row)
     await session.flush()
     return row
+
+
+async def add_failed_model_call(
+    session: AsyncSession,
+    task_id: UUID,
+    error: ProviderError,
+    *,
+    purpose: str,
+    latency_ms: int,
+) -> ModelCall:
+    """Skeleton: builds the row and returns it without adding it. Replaced in the GREEN commit."""
+    return ModelCall(
+        task_id=task_id,
+        provider=error.provider,
+        model=error.response_model or error.model,
+        purpose=purpose,
+        tokens_in=0,
+        tokens_out=0,
+        cost_usd=Decimal(0),
+        latency_ms=latency_ms,
+        error=str(error),
+    )
 
 
 async def record_model_call(

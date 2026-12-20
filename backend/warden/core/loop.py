@@ -34,6 +34,7 @@ from warden.providers.base import (
     Completion,
     Message,
     ModelProvider,
+    ProviderError,
     ToolCall,
     ToolResult,
     ToolResultsMessage,
@@ -141,6 +142,25 @@ class _RunStopped(Exception):
         self.status = status
         self.reason = reason
         super().__init__(f"{status}: {reason}")
+
+
+PROVIDER_ERROR_REASON_PREFIX = "provider error in the "
+MAX_REASON_CHARS = 500
+
+
+def provider_failure_reason(purpose: str, error: ProviderError) -> str:
+    """Skeleton: returns an empty reason. Replaced in the GREEN commit."""
+    return ""
+
+
+class ModelCallFailed(Exception):
+    """Ends a run FAILED after a provider error (ADR-035). Deliberately NOT trace_expected: the
+    spans it crosses are marked ERROR, unlike _RunStopped's control flow."""
+
+    def __init__(self, purpose: str, error: ProviderError, cost: Decimal) -> None:
+        self.purpose, self.error, self.cost = purpose, error, cost
+        self.reason = provider_failure_reason(purpose, error)
+        super().__init__(self.reason)
 
 
 async def _db_clock_offset(session: AsyncSession) -> timedelta:
