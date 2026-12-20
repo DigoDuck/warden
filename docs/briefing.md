@@ -482,7 +482,7 @@ rules:
     when: { env: production, time.outside: "09:00-18:00 America/Bahia" }
 ```
 
-> **Atualização (ADR-030, out/2026):** a regra `write-source` de `policies/default.yaml` usa `user.role: worker` no lugar de `agent.role: worker`. `make user-token ... role=worker` cria o usuário com esse papel; sem `role=`, as tarefas do usuário só leem o repositório.
+> **Atualização (ADR-030, out/2026):** a regra `write-source` de `policies/default.yaml` usa `user.role: worker` no lugar de `agent.role: worker`. `make user-token ... role=worker` cria o usuário com esse papel; um usuário criado sem `role=worker` recebe o papel `user`, cujas tarefas só leem o repositório, e o comando nunca altera o papel de um usuário que já existe.
 
 Implementação: cada chave de `when` é um matcher (`glob` para path, regex para args, comparação para risk, janela para time). Testes de tabela: um arquivo YAML de casos `contexto → efeito esperado`, rodado no pytest. O endpoint `/policies/simulate` reutiliza o engine e alimenta a UI ("o que aconteceria se...").
 

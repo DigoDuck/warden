@@ -36,11 +36,12 @@ stack, modelo de dados, decisões fechadas) e docs/plano-12-semanas.md (semana a
 checklist "Pronto quando" verificável por comando). O plano de execução atual é
 docs/plano-finalizacao.md (oito fases até a v1.0.0). CLAUDE.md na raiz tem as convenções.
 
-Antes de começar qualquer tarefa, leia a fase e a trilha correntes do plano de finalização e a checklist
-"Pronto quando" da semana correspondente. Trabalhe só em itens da trilha corrente. Itens [EVO] do briefing que o plano de finalização agenda estão
-autorizados por ele; os demais [EVO] e todos os [ADV] estão fora do núcleo: não implemente sem eu
-pedir explicitamente. Se uma tarefa que eu mandar não estiver na checklist
-da semana, diga a qual semana ela pertence antes de começar.
+Antes de começar qualquer tarefa, leia a fase e a trilha correntes do plano de finalização e a
+checklist "Pronto quando" da semana correspondente. Trabalhe só em itens da trilha corrente.
+Itens [EVO] do briefing que o plano de finalização agenda estão autorizados por ele; os demais
+[EVO] e todos os [ADV] estão fora do núcleo: não implemente sem eu pedir explicitamente. Se uma
+tarefa que eu mandar não estiver na trilha corrente, diga a qual fase e trilha ela pertence antes
+de começar.
 
 Decisões já fechadas, não reabrir sem motivo novo: agent loop próprio (sem LangChain/LangGraph);
 PostgreSQL como fila (FOR UPDATE SKIP LOCKED) e event store, sem Redis no MVP; policy engine

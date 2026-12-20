@@ -78,7 +78,7 @@ Nunca commitar `.env`. Chaves e tokens vivem só no ambiente; o broker os injeta
 ## Fluxo de trabalho
 
 - Mudança não trivial: **plan mode antes de código**. Plano aprovado, então implementação.
-- Cada PR com escopo de um item da checklist da semana. PRs em paralelo só quando não tocam os
+- Cada PR com escopo de uma trilha do plano de finalização (um item da checklist). PRs em paralelo só quando não tocam os
   mesmos arquivos e há no máximo uma migração Alembic por onda (duas criariam dois heads).
 - Em onda paralela: um worktree por trilha em `.worktrees/`, um `WARDEN_TEST_DB` por trilha, e só
   uma trilha roda os testes `sandbox` localmente, porque eles contam containers e volumes globais.

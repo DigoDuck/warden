@@ -45,9 +45,11 @@ tipado em vez de deixar o chamador checar `response.status` manualmente.
 ## Autenticação de desenvolvimento
 
 Não existe `/auth/login` ainda (ADR-020). A tela "Configurações" pede que o usuário cole o
-token gerado por `make user-token email=... scopes="tasks:write tasks:read audit:read" role=worker` no
-backend. Sem `role=worker`, as tarefas do usuário só leem o repositório (ADR-030). O token fica em `sessionStorage`, nunca em `localStorage`: é um token de dev colado
-à mão, válido só para a aba/janela atual, e não deve sobreviver a um "abrir em nova aba" nem
+token gerado por `make user-token email=... scopes="tasks:write tasks:read audit:read approvals:read
+approvals:decide" role=worker` no backend. Um usuário criado sem `role=worker` recebe o papel
+`user`, cujas tarefas só leem o repositório, e o comando nunca altera o papel de um usuário que
+já existe (ADR-030). O token fica em `sessionStorage`, nunca em `localStorage`: é um token de dev
+colado à mão, válido só para a aba/janela atual, e não deve sobreviver a um "abrir em nova aba" nem
 ser reaproveitado achando que ainda é válido depois de fechado o navegador. Uma resposta 401
 de qualquer chamada devolve o usuário a essa tela.
 
