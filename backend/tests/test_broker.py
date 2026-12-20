@@ -230,3 +230,13 @@ def test_redact_does_not_touch_short_values() -> None:
     text = "the word short1 appears once"
 
     assert broker.redact(text, settings=_settings_with("short1")) == text
+
+
+def test_redact_scrubs_the_configured_anthropic_key_by_value() -> None:
+    """A key that matches no shape pattern is still scrubbed, because it is configured."""
+    key = "configured-but-unshaped-0123456789"
+    settings = Settings(
+        github_token=SecretStr(""),
+        anthropic_api_key=SecretStr(key),
+    )
+    assert broker.redact(f"the key is {key} ok", settings=settings) == "the key is [redacted] ok"
