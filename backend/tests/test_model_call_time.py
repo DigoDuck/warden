@@ -8,6 +8,7 @@ constraints are exercised by letting the database refuse a real INSERT/UPDATE.
 import asyncio
 import pathlib
 import uuid
+from decimal import Decimal
 from collections.abc import Sequence
 from typing import Any
 
@@ -135,3 +136,23 @@ async def test_a_negative_latency_is_refused_by_the_database(session: AsyncSessi
             {"id": uuid.uuid4(), "task": task.id},
         )
     await session.rollback()
+
+
+async def test_a_call_answered_under_an_unpriced_name_is_recorded_at_the_requested_price(
+    session: AsyncSession,
+) -> None:
+    task = await _a_task(session)
+    completion = Completion(
+        provider="anthropic",
+        model="claude-opus-5-5-20261231",
+        requested_model="claude-opus-5-5",
+        stop_reason="end_turn",
+        usage=Usage(input_tokens=1000, output_tokens=1000),
+    )
+    await events.add_model_call(session, task.id, completion, latency_ms=5)
+    await session.commit()
+
+    rows = (await session.scalars(select(ModelCall).where(ModelCall.task_id == task.id))).all()
+    assert len(rows) == 1
+    assert rows[0].model == "claude-opus-5-5-20261231"
+    assert rows[0].cost_usd == Decimal("0.024000")

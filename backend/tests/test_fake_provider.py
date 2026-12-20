@@ -198,3 +198,12 @@ async def test_resume_aware_turn_index_skips_plan_and_verdict_steps() -> None:
 
     plan = await provider.generate(ONE_TURN, tools=[PLAN_TOOL_SCHEMA])
     assert plan.tool_calls[0].arguments["steps"] == ["scripted"]
+
+
+async def test_a_fake_completion_carries_the_requested_model() -> None:
+    provider = FakeProvider([ScriptStep(text="a"), ScriptStep(text="b")], model="fake-model")
+
+    default = await provider.generate(ONE_TURN, model=None)
+    assert default.requested_model == "fake-model"
+    explicit = await provider.generate(ONE_TURN, model="claude-sonnet-5")
+    assert explicit.requested_model == "claude-sonnet-5"
