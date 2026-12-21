@@ -299,7 +299,7 @@ async def test_a_real_worker_exits_non_zero_after_three_crashes_and_leaves_the_r
         assert len({t.claimed_by for t in failed}) == 1
         assert all(t.claimed_by is None for t in queued_tasks)
 
-        assert "CrashLoop" in output
+        assert "not claiming any more tasks" in output
         assert output.count("Traceback (most recent call last)") >= 3
         assert output.count("ScriptExhausted") >= 3
         for task_id in task_ids:
