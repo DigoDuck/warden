@@ -201,3 +201,11 @@ def test_context_window_exceeded_reaches_the_loop() -> None:
     """Terminal, and easy to miss: it is in the SDK Literal but not in most docs."""
     completion = from_anthropic_message(_response(stop_reason="model_context_window_exceeded"))
     assert completion.stop_reason == "model_context_window_exceeded"
+
+
+def test_the_response_carries_the_requested_model() -> None:
+    completion = from_anthropic_message(
+        _response(model="claude-opus-5-5-20261231"), requested_model="claude-opus-5-5"
+    )
+    assert completion.model == "claude-opus-5-5-20261231"
+    assert completion.requested_model == "claude-opus-5-5"

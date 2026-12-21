@@ -12,9 +12,9 @@ contract. The router (week 8) picks a provider per task, never per iteration.
 """
 
 from collections.abc import Sequence
-from typing import Any, Literal, Protocol
+from typing import Any, Final, Literal, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 # Every terminal and continuation signal the API can return. Taken from the SDK's own
 # Literal rather than from memory: `model_context_window_exceeded` is easy to miss and is
@@ -117,6 +117,60 @@ class Completion(BaseModel):
     raw_content: Any = None
     refusal: Refusal | None = None
     request_id: str | None = None
+    # The model the caller asked for, which can differ from `model` (what the API echoed).
+    # Used only to price a response whose own name has no price (ADR-035). `None` for a
+    # Completion built by hand: pricing then behaves as before.
+    requested_model: str | None = None
+
+    @field_validator("model")
+    @classmethod
+    def _cut_the_echoed_model(cls, value: str) -> str:
+        # Cut, not rejected: a rejection is a ValueError in the mapper, which would become a
+        # ProviderError carrying the same overlong name.
+        return value[:MAX_MODEL_NAME_CHARS]
+
+
+# Provider error text is untrusted (it can echo request content) and lands in a row, an event and
+# an audit entry, so it is cut here, once, where the error is built.
+MAX_PROVIDER_ERROR_DETAIL_CHARS: Final = 300
+# The width of `model_calls.model`. The model name a response echoes is untrusted, and a longer one
+# would make the row of a call that was paid for fail to insert.
+MAX_MODEL_NAME_CHARS: Final = 128
+
+
+class ProviderError(Exception):
+    """A model call that produced no usable Completion, after whatever retries the provider's own
+    client made (ADR-035). Raised only by providers/; core/ catches this and never an SDK type."""
+
+    def __init__(
+        self,
+        *,
+        provider: str,
+        model: str,
+        error_type: str,
+        detail: str,
+        status_code: int | None = None,
+        usage: Usage | None = None,
+        response_model: str | None = None,
+    ) -> None:
+        self.provider = provider
+        # The requested model. `response_model` is what answered, when anything did.
+        self.model = model[:MAX_MODEL_NAME_CHARS]
+        self.error_type = error_type
+        self.detail = detail[:MAX_PROVIDER_ERROR_DETAIL_CHARS]
+        self.status_code = status_code
+        # Set only when a response arrived: that call was billed even though it was unusable.
+        self.usage = usage
+        self.response_model = (
+            response_model[:MAX_MODEL_NAME_CHARS] if response_model is not None else None
+        )
+        super().__init__(str(self))
+
+    def __str__(self) -> str:
+        head = (
+            self.error_type if self.status_code is None else f"{self.error_type} {self.status_code}"
+        )
+        return f"{head}: {self.detail}"
 
 
 class ModelProvider(Protocol):

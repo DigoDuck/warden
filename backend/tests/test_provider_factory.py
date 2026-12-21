@@ -15,7 +15,7 @@ from pydantic import SecretStr, ValidationError
 from tests import fake_secrets
 from warden.config import Settings, get_settings
 from warden.providers import anthropic as anthropic_module
-from warden.providers.anthropic import AnthropicProvider
+from warden.providers.anthropic import ANTHROPIC_MAX_RETRIES, AnthropicProvider
 from warden.providers.base import UserMessage
 from warden.providers.factory import ProviderConfigError, build_provider_factory
 
@@ -58,8 +58,9 @@ class _RecordingClient:
 
     instances: list["_RecordingClient"] = []
 
-    def __init__(self, *, api_key: str) -> None:
+    def __init__(self, *, api_key: str, max_retries: int | None = None) -> None:
         self.api_key = api_key
+        self.max_retries = max_retries
         type(self).instances.append(self)
 
 
@@ -222,3 +223,24 @@ def test_the_suite_never_sees_a_real_provider() -> None:
     settings = get_settings()
     assert settings.warden_provider == "fake"
     assert settings.anthropic_api_key.get_secret_value() == ""
+
+
+def test_the_factory_pins_the_sdk_retries() -> None:
+    """Decision 2 of ADR-035 ("the SDK already retried") must not rest on an SDK default."""
+    settings = _settings(
+        warden_provider="anthropic", anthropic_api_key=SecretStr(fake_secrets.anthropic_key())
+    )
+
+    provider = build_provider_factory(settings)()
+
+    assert isinstance(provider, AnthropicProvider)
+    assert provider._client.max_retries == ANTHROPIC_MAX_RETRIES == 2
+
+
+def test_a_provider_built_without_a_client_pins_the_sdk_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The one construction path that does not go through the factory (ADR-035 decision 2)."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", fake_secrets.anthropic_key())
+
+    assert AnthropicProvider()._client.max_retries == ANTHROPIC_MAX_RETRIES

@@ -5,10 +5,13 @@ schema. These numbers get summed per task and per experiment and published in
 docs/metrics.md, so accumulated floating point error there would be a published lie.
 """
 
+import logging
 from dataclasses import dataclass
 from decimal import Decimal
 
 from warden.providers.base import Usage
+
+_log = logging.getLogger(__name__)
 
 _PER_MTOK = Decimal(1_000_000)
 
@@ -58,15 +61,41 @@ class UnknownModelError(LookupError):
     """
 
 
+def billed_model(response_model: str, requested_model: str | None) -> str:
+    """The name whose price a call is billed at (ADR-035). The response's own model when it is
+    priced; else the requested model when that is priced, with a WARNING; else UnknownModelError."""
+    if response_model in PRICES:
+        return response_model
+    # Owner decision 3: by the time we price a call it has already been paid for, and raising
+    # here would lose its `model_calls` row (and so the 24 h spend cap's view of it). The
+    # requested model is the only price we KNOW applies to this request: the API echoed a
+    # different name (a dated snapshot, an alias), but the caller chose what to ask for. A
+    # guess such as "the most expensive row" would invent a number. The row keeps the
+    # response's own name (what answered); only the price comes from the requested model.
+    # The warning makes the fix visible: one new line in PRICES.
+    if requested_model is not None and requested_model in PRICES:
+        _log.warning(
+            "model %r has no price; billed at the price of the requested model %r",
+            response_model,
+            requested_model,
+        )
+        return requested_model
+    raise _unknown_model(response_model)
+
+
+def _unknown_model(model: str) -> UnknownModelError:
+    known = ", ".join(sorted(PRICES))
+    return UnknownModelError(
+        f"no price for model {model!r}; known models: {known}. "
+        f"Add it to warden.providers.pricing.PRICES."
+    )
+
+
 def cost_usd(model: str, usage: Usage) -> Decimal:
     try:
         price = PRICES[model]
     except KeyError:
-        known = ", ".join(sorted(PRICES))
-        raise UnknownModelError(
-            f"no price for model {model!r}; known models: {known}. "
-            f"Add it to warden.providers.pricing.PRICES."
-        ) from None
+        raise _unknown_model(model) from None
 
     cache_read_rate = (
         price.cache_read_per_mtok

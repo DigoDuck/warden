@@ -25,8 +25,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from warden import audit, identity, telemetry
 from warden.core import approvals, cancel, events, queue
 from warden.core.replay import ApprovalOutcome, ResumeState
+from warden.identity import broker
 from warden.identity.jwt import KeyPair
-from warden.models import Evidence, Task, TaskEvent, User, Verdict
+from warden.models import Evidence, ModelCall, Task, TaskEvent, User, Verdict
 from warden.plan.planner import Planner, plan_message
 from warden.policy.engine import Decision, Effect, Policy, PolicyContext, UserRef, combine
 from warden.providers.base import (
@@ -34,6 +35,7 @@ from warden.providers.base import (
     Completion,
     Message,
     ModelProvider,
+    ProviderError,
     ToolCall,
     ToolResult,
     ToolResultsMessage,
@@ -141,6 +143,75 @@ class _RunStopped(Exception):
         self.status = status
         self.reason = reason
         super().__init__(f"{status}: {reason}")
+
+
+PROVIDER_ERROR_REASON_PREFIX = "provider error in the "
+INTERNAL_ERROR_REASON_PREFIX = "internal error: "
+MAX_REASON_CHARS = 500
+
+
+def provider_failure_reason(purpose: str, error: ProviderError) -> str:
+    """The reason a task ended FAILED because of a provider error (ADR-035 D5). The error text
+    is the provider's, so it is untrusted: redacted, then bounded. `audit.append` does not
+    redact its details and the reason lands there verbatim, so this is the only gate."""
+    return broker.redact(f"{PROVIDER_ERROR_REASON_PREFIX}{purpose} call: {error}")[
+        :MAX_REASON_CHARS
+    ]
+
+
+class ModelCallFailed(Exception):
+    """Ends a run FAILED after a provider error (ADR-035). Deliberately NOT trace_expected: the
+    spans it crosses are marked ERROR, unlike _RunStopped's control flow."""
+
+    def __init__(self, purpose: str, error: ProviderError, cost: Decimal) -> None:
+        self.purpose, self.error, self.cost = purpose, error, cost
+        self.reason = provider_failure_reason(purpose, error)
+        super().__init__(self.reason)
+
+
+async def _model_call_failed(
+    session: AsyncSession,
+    task_id: UUID,
+    error: ProviderError,
+    *,
+    purpose: str,
+    started: float,
+) -> ModelCallFailed:
+    """Record a failed model call and return the exception that ends the run FAILED (ADR-035).
+
+    Shared by the three call sites (agent turn, planner, reviewer): one rule, "FAILED at once,
+    no retry and no re-queue by the control plane", because the provider's client already
+    retried (`ANTHROPIC_MAX_RETRIES`) and a re-queue without a counter could repeat paid calls.
+
+    The order matters. The `model_calls` row comes first (it carries the latency and, when a
+    response arrived but was unusable, the tokens that were billed), then the `model.failed`
+    event, so the timeline shows the failure like any other step. Neither is committed here:
+    every call site checkpoints right before the call, so the session holds nothing but these
+    two rows when `run_task`'s `except ModelCallFailed` hands it to `_finish`, which commits
+    them together with `task.finished`, the audit entry and the revoked tokens, under the lease
+    fence. All or nothing: a crash in between leaves no trace of the failure, and the task is
+    simply retried by the resume, which is the pre-ADR-035 behaviour and never worse.
+    """
+    latency_ms = int((time.monotonic() - started) * 1000)
+    row = await events.add_failed_model_call(
+        session, task_id, error, purpose=purpose, latency_ms=latency_ms
+    )
+    await events.append_event(
+        session,
+        task_id,
+        events.MODEL_FAILED,
+        {
+            "purpose": purpose,
+            "provider": error.provider,
+            "model": row.model,
+            "error_type": error.error_type,
+            "status_code": error.status_code,
+            "detail": error.detail,
+            "latency_ms": latency_ms,
+            "cost_usd": str(row.cost_usd),
+        },
+    )
+    return ModelCallFailed(purpose, error, row.cost_usd)
 
 
 async def _db_clock_offset(session: AsyncSession) -> timedelta:
@@ -459,9 +530,16 @@ async def run_task(
                     "model.generate", {"warden.iteration": iteration}
                 ) as model_span:
                     called = time.monotonic()
-                    completion = await provider.generate(
-                        messages, tools=tool_schemas, system=SYSTEM_PROMPT
-                    )
+                    try:
+                        completion = await provider.generate(
+                            messages, tools=tool_schemas, system=SYSTEM_PROMPT
+                        )
+                    except ProviderError as exc:
+                        # FAILED at once (ADR-035), recorded by `_model_call_failed`. Raised
+                        # inside the span on purpose, so the span is marked ERROR.
+                        raise await _model_call_failed(
+                            session, task.id, exc, purpose="agent", started=called
+                        ) from exc
                     latency_ms = int((time.monotonic() - called) * 1000)
                     cost = await events.record_model_call(
                         session, task.id, completion, latency_ms=latency_ms
@@ -616,6 +694,18 @@ async def run_task(
             )
         return await _finish(
             session, task, stopped.status, current_iteration, spent, holder, reason=stopped.reason
+        )
+    except ModelCallFailed as failed:
+        # A provider error (ADR-035): FAILED at once, through the same terminal path as every
+        # other end. Safe to finish here because every call site checkpoints right before its
+        # call, so the session holds only the failed `model_calls` row and the `model.failed`
+        # event, and `_finish` commits them with `task.finished` under the lease fence. The
+        # failed call's own cost joins `spent`: when the response arrived but could not be used
+        # it was billed, and the 24 h cap must see it. A planner failure happens before any
+        # iteration started, so it reports the iterations before the first one.
+        iterations = first_iteration - 1 if failed.purpose == "planner" else current_iteration
+        return await _finish(
+            session, task, "FAILED", iterations, spent + failed.cost, holder, reason=failed.reason
         )
 
     return await _finish(
@@ -1104,7 +1194,15 @@ async def _plan(
 
     with telemetry.span("planner.plan") as plan_span:
         asked = time.monotonic()
-        result = await planner.plan(task.spec)
+        try:
+            result = await planner.plan(task.spec)
+        except ProviderError as exc:
+            # Same rule as the agent's call (ADR-035, see `_model_call_failed`): the plan is
+            # advice, but a provider error is not about the advice, and the coder's call would
+            # go to the same provider seconds later.
+            raise await _model_call_failed(
+                session, task.id, exc, purpose="planner", started=asked
+            ) from exc
         latency_ms = int((time.monotonic() - asked) * 1000)
         call = await events.add_model_call(
             session, task.id, result.completion, purpose="planner", latency_ms=latency_ms
@@ -1242,7 +1340,15 @@ async def _verify_and_finish(
 
         with telemetry.span("review") as review_span:
             asked = time.monotonic()
-            review = await reviewer.review(task.spec, evidence)
+            try:
+                review = await reviewer.review(task.spec, evidence)
+            except ProviderError as exc:
+                # No verdict row and no `verify.verdict`: a verdict says what a reviewer
+                # concluded and none did. FAILED is the safe default ADR-010 asks for (see
+                # `_model_call_failed`).
+                raise await _model_call_failed(
+                    session, task.id, exc, purpose="reviewer", started=asked
+                ) from exc
             latency_ms = int((time.monotonic() - asked) * 1000)
             call = await events.add_model_call(
                 session, task.id, review.completion, purpose="reviewer", latency_ms=latency_ms
@@ -1622,4 +1728,45 @@ async def _finish(
     await _checkpoint(session, task.id, holder)
     return RunResult(
         status=status, iterations=iterations, cost_usd=spent, summary=summary, reason=reason
+    )
+
+
+async def fail_after_internal_error(
+    session: AsyncSession, task_id: UUID, holder: str, *, reason: str
+) -> RunResult | None:
+    """Close a task whose run raised something the loop does not handle (ADR-035).
+
+    The caller is the worker's last-resort guard, and it has no `run_task` state left (that
+    frame is gone), so everything is read back from what was committed: the task row, the
+    cost of its `model_calls`, and the highest iteration it started. Only a task that is still
+    RUNNING or VERIFYING is closed. A terminal task is already decided, and a task parked in
+    WAITING_APPROVAL belongs to a human; either way this returns None and touches nothing.
+
+    It never swallows anything. `_finish` fences its commit with the lease, so a worker that
+    lost the task gets `queue.LeaseLost`, and a database that is down raises its own error.
+    Both reach the caller, which is what lets the worker die instead of reclaiming the task
+    after the lease and repeating a call that was already paid for.
+    """
+    # populate_existing: a stale identity-map copy must not hide a status that changed.
+    task = await session.get(Task, task_id, populate_existing=True)
+    if task is None or task.status not in ("RUNNING", "VERIFYING"):
+        return None
+    spent = await session.scalar(
+        select(func.coalesce(func.sum(ModelCall.cost_usd), 0)).where(ModelCall.task_id == task_id)
+    )
+    # The highest `n`, not a count: a resume after a hard death re-appends iteration.started
+    # with the same n, so counting the events would report one iteration more than the loop did.
+    iterations = await session.scalar(
+        select(func.max(TaskEvent.payload["n"].as_integer())).where(
+            TaskEvent.task_id == task_id, TaskEvent.type == events.ITERATION_STARTED
+        )
+    )
+    return await _finish(
+        session,
+        task,
+        "FAILED",
+        int(iterations or 0),
+        Decimal(spent or 0),
+        holder,
+        reason=reason,
     )

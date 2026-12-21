@@ -1,11 +1,12 @@
 """Cost feeds a published metrics table, so it is arithmetic that has to be checked."""
 
+import logging
 from decimal import Decimal
 
 import pytest
 
 from warden.providers.base import Usage
-from warden.providers.pricing import UnknownModelError, cost_usd
+from warden.providers.pricing import UnknownModelError, billed_model, cost_usd
 
 
 def test_known_model_costs_the_posted_rate() -> None:
@@ -64,3 +65,31 @@ def test_opus_5_5_cache_reads_cost_their_own_rate() -> None:
     assert cost_usd("claude-opus-5-5", Usage(cache_read_input_tokens=1_000_000)) == Decimal(
         "0.200000"
     )
+
+
+def test_a_priced_response_model_is_billed_at_its_own_price() -> None:
+    assert billed_model("claude-sonnet-5", "claude-opus-5-5") == "claude-sonnet-5"
+
+
+def test_an_unpriced_response_model_is_billed_at_the_requested_price(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="warden.providers.pricing"):
+        billed = billed_model("claude-opus-5-5-20261231", "claude-opus-5-5")
+
+    assert billed == "claude-opus-5-5"
+    records = [r for r in caplog.records if r.name == "warden.providers.pricing"]
+    assert len(records) == 1
+    message = records[0].getMessage()
+    assert "claude-opus-5-5-20261231" in message
+    assert "'claude-opus-5-5'" in message
+
+
+def test_both_unpriced_still_raises() -> None:
+    with pytest.raises(UnknownModelError):
+        billed_model("x-unpriced", "y-unpriced")
+
+
+def test_without_a_requested_model_an_unpriced_response_still_raises() -> None:
+    with pytest.raises(UnknownModelError):
+        billed_model("x-unpriced", None)

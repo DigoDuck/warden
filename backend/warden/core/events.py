@@ -18,9 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from warden.identity import broker
 from warden.models import Evidence, ModelCall, PolicyDecision, TaskEvent, ToolCall, Verdict
 from warden.policy.engine import Decision
-from warden.providers.base import Completion
+from warden.providers.base import Completion, ProviderError
 from warden.providers.base import ToolCall as ProviderToolCall
-from warden.providers.pricing import cost_usd
+from warden.providers.pricing import billed_model, cost_usd
 
 # The week 1 subset of the event types in briefing section 13. Policy, approval and
 # checkpoint events arrive with the modules that emit them.
@@ -59,6 +59,9 @@ PUBLISH_SKIPPED = "publish.skipped"
 # validated `plan` or a `malformed_reason`, plus the call's `cost_usd`, which replay adds back
 # to the task's spend. Committed together with the planner's `model_calls` row.
 PLAN_RECORDED = "plan.recorded"
+# ADR-035: a model call that failed (a ProviderError after the provider client's own retries).
+# Committed with its `model_calls` row and `task.finished` by the loop's terminal checkpoint.
+MODEL_FAILED = "model.failed"
 
 _SENSITIVE_KEY_PARTS = ("token", "key", "secret", "password", "credential", "authorization")
 _MAX_ARG_CHARS = 2_000
@@ -177,9 +180,51 @@ async def add_model_call(
         purpose=purpose,
         tokens_in=completion.usage.input_tokens,
         tokens_out=completion.usage.output_tokens,
-        cost_usd=cost_usd(completion.model, completion.usage),
+        cost_usd=cost_usd(
+            billed_model(completion.model, completion.requested_model), completion.usage
+        ),
         latency_ms=latency_ms,
         error=completion.refusal.explanation if completion.refusal else None,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def add_failed_model_call(
+    session: AsyncSession,
+    task_id: UUID,
+    error: ProviderError,
+    *,
+    purpose: str,
+    latency_ms: int,
+) -> ModelCall:
+    """A call that failed (ADR-035). Flushed, not committed: the loop's terminal checkpoint
+    commits it with `model.failed` and `task.finished`, so a failed call is on record or not at
+    all, never half.
+
+    A row exists even though there is no Completion, because it is the table every cost and
+    latency number comes from. A call that took 600 s, or whose response arrived but could not
+    be mapped, must be visible there. The tokens and the price come from `error.usage`, which
+    only a response that really arrived carries (that call was billed); every other failure
+    costs 0 here, which is the best that can be recorded without a response (ADR-035 residual
+    risk: a timeout may still be billed). `error` is redacted: it is the provider's text.
+    """
+    cost = Decimal(0)
+    if error.usage is not None:
+        # Same price rule as any call (D7): the response's model when priced, else the requested
+        # one. A response that named no model leaves only the requested one.
+        cost = cost_usd(billed_model(error.response_model or error.model, error.model), error.usage)
+    row = ModelCall(
+        task_id=task_id,
+        provider=error.provider,
+        model=error.response_model or error.model,
+        purpose=purpose,
+        tokens_in=error.usage.input_tokens if error.usage else 0,
+        tokens_out=error.usage.output_tokens if error.usage else 0,
+        cost_usd=cost,
+        latency_ms=latency_ms,
+        error=broker.redact(str(error)),
     )
     session.add(row)
     await session.flush()

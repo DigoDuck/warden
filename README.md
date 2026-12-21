@@ -55,9 +55,10 @@ teto, `POST /tasks` responde 429 e a UI avisa que a tarefa não foi criada; as t
 estavam na fila esperam, e voltam a ser pegas quando a janela libera ou o teto sobe. Mudar o teto
 pede `docker compose up -d` (um `restart` não relê o `.env`). `docker compose logs worker` mostra
 o provider (e o modelo, quando é o real) e o teto na partida, e uma linha quando o worker entra ou
-sai do estado de teto. Se o worker sair com um traceback durante uma execução real, não o reinicie
-sem ler o log: um erro do provider derruba o processo, e reiniciar repete a chamada paga. Com
-`GITHUB_TOKEN` e `GITHUB_REPO` no `.env`, o worker também recebe esses valores, e uma tarefa
+sai do estado de teto. Um erro do provider termina a tarefa como `FAILED`, com o motivo na linha do
+tempo, e o worker continua rodando. Se o próprio worker sair com um traceback, leia o log antes de
+reiniciá-lo: reiniciar pode repetir uma chamada paga ([ADR-035](docs/adr/ADR-035-provider-errors.md)).
+Com `GITHUB_TOKEN` e `GITHUB_REPO` no `.env`, o worker também recebe esses valores, e uma tarefa
 concluída pela UI que alterou arquivos para em aprovação humana antes de abrir o PR (sem
 alterações, termina na hora). Detalhes e limites do teto na
 [ADR-034](docs/adr/ADR-034-provider-selection-and-spend-cap.md). Nunca rode `docker compose

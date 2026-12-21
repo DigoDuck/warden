@@ -374,6 +374,20 @@ def _scripted_item(
 
 @sandbox_test
 @aio
+async def test_an_internal_error_is_reported_not_scored(ctx: runner.Context) -> None:
+    # An empty script makes the real FakeProvider raise ScriptExhausted on the agent's first turn.
+    # The worker's last-resort guard (ADR-035) ends the task FAILED with the "internal error"
+    # reason; run_item must report that as an error, not score it as a model failure.
+    result = await coding.run_item(
+        _items()["issue-01"], ctx, lambda: FakeProvider([]), Budget(max_iterations=2)
+    )
+
+    assert result.state == "error"
+    assert result.detail == "internal error: ScriptExhausted; see the worker log"
+
+
+@sandbox_test
+@aio
 async def test_a_run_that_uses_every_iteration_is_classified_loop(
     ctx: runner.Context, tmp_path: pathlib.Path
 ) -> None:
@@ -589,6 +603,39 @@ async def test_a_task_parked_for_approval_is_an_error_never_a_score(
     client = docker.from_env()
     with pytest.raises(docker.errors.NotFound):
         client.volumes.get(workspace_volume_name(str(task_id)))
+
+
+@sandbox_test
+@aio
+async def test_a_provider_error_is_reported_not_scored(
+    ctx: runner.Context, tmp_path: pathlib.Path
+) -> None:
+    # Since ADR-035 a provider error ends the task FAILED instead of escaping the worker.
+    # Without run_item telling the two apart, that FAILED would be scored `tests_fail` and
+    # published as a model failure, when no model result exists.
+    item = _scripted_item(
+        _items()["issue-01"],
+        tmp_path,
+        [
+            {
+                "error": {
+                    "type": "OverloadedError",
+                    "status_code": 529,
+                    "message": "scripted overload",
+                }
+            }
+        ],
+    )
+    assert item.fake_script is not None
+
+    result = await coding.run_item(item, ctx, _factory_for(item.fake_script), BUDGET)
+
+    assert result.state == "error"
+    assert result.detail.startswith(
+        "provider error in the agent call: OverloadedError 529"
+    )
+    assert result.failure_category is None
+    assert result.cost_usd == Decimal(0)
 
 
 def test_the_metrics_table_names_the_configured_model(

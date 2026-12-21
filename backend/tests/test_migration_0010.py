@@ -1,6 +1,7 @@
 """Migration 0010 against a scratch database: the backfill, the default and the way back."""
 
 import asyncio
+import logging
 import uuid
 from collections.abc import AsyncIterator
 
@@ -124,3 +125,32 @@ async def test_the_migration_downgrades_cleanly(scratch: tuple[Config, AsyncEngi
     assert "created_at" not in columns
     assert list(constraints) == []
     assert list(indexes) == []
+
+
+async def test_running_migrations_does_not_silence_loggers_that_already_exist(
+    scratch: tuple[Config, AsyncEngine],
+) -> None:
+    """env.py calls logging.fileConfig. Its default disables every logger created before it
+    ran, and the eval runner and the tests migrate in process after the application's loggers
+    exist: the pricing fallback WARNING (ADR-035) vanished in the coding eval."""
+    cfg, _ = scratch
+    log = logging.getLogger("warden.tests.logger_created_before_migration")
+
+    await asyncio.to_thread(command.upgrade, cfg, "head")
+
+    assert log.disabled is False
+    # Own handler on the logger itself: fileConfig also replaces the root's handlers, caplog's
+    # included, so caplog would see nothing whatever happened to the logger.
+    seen: list[str] = []
+
+    class _Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(record.getMessage())
+
+    handler = _Collect()
+    log.addHandler(handler)
+    try:
+        log.warning("still audible")
+    finally:
+        log.removeHandler(handler)
+    assert seen == ["still audible"]

@@ -37,7 +37,11 @@ import docker.errors
 from sqlalchemy import select
 from warden.config import get_settings
 from warden.core import events
-from warden.core.loop import Budget
+from warden.core.loop import (
+    INTERNAL_ERROR_REASON_PREFIX,
+    PROVIDER_ERROR_REASON_PREFIX,
+    Budget,
+)
 from warden.core.worker import POLICY_FILE, TERMINAL_STATUSES, WORKSPACE, Worker
 from warden.metrics.summary import read_runs
 from warden.models import Evidence, Task, Verdict
@@ -79,6 +83,11 @@ DEFAULT_METRICS = REPO_ROOT / "docs" / "metrics.md"
 # prepare_database drops and recreates it, so a shared name would let two runs destroy each
 # other (and `make evals-behavioral` would clobber a coding run).
 TEST_DB = os.environ.get("WARDEN_TEST_DB", "warden_evals_coding")
+
+# A task that ended FAILED with one of these reasons did not produce a model result (ADR-035):
+# run_item reports it as an error instead of scoring it. Matched against the loop's own prefix,
+# like coding_checks matches "reached max_iterations".
+_NOT_SCORED_PREFIXES = (PROVIDER_ERROR_REASON_PREFIX, INTERNAL_ERROR_REASON_PREFIX)
 
 # Per-task ceilings (spec §7). The worker's own budget, not the task's: `merge_budget` only
 # narrows a worker ceiling, and these ARE the ceiling.
@@ -333,6 +342,23 @@ async def run_item(
     try:
         task_id = await run_agent(item, ctx, provider_factory, budget)
         back = await read_back(ctx, task_id)
+        if back.facts.status == "FAILED" and (back.facts.reason or "").startswith(
+            _NOT_SCORED_PREFIXES
+        ):
+            # Not a model result (ADR-035): reported like a provider exception was before,
+            # never scored, but what it spent still counts against the run's cap.
+            return ItemResult(
+                id=item.id,
+                state="error",
+                detail=back.facts.reason or "",
+                status=back.facts.status,
+                cost_usd=back.cost_usd,
+                tokens_in=back.tokens_in,
+                tokens_out=back.tokens_out,
+                latency_s=back.latency_s,
+                iterations=back.iterations,
+                tool_calls=back.tool_calls,
+            )
         if back.facts.status not in TERMINAL_STATUSES:
             # Nobody approves anything in a capability eval. A task parked in WAITING_APPROVAL
             # (a policy rule escalated one of the model's calls) never finished, so its

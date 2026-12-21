@@ -116,9 +116,10 @@ def test_env_files_never_enter_a_build_context() -> None:
 
 
 def test_the_worker_has_no_restart_policy(services: dict[str, dict[str, object]]) -> None:
-    # A provider error ends the worker process with the task still RUNNING, and the next start
-    # repeats the failed (possibly paid, possibly unrecorded) call. A restart policy would turn
-    # that into an unbounded loop the spend cap cannot see (ADR-034).
+    # A provider error no longer ends the worker (ADR-035), but the worker still dies when it
+    # cannot record a failure (database down, or a bug in the terminal path), leaving the task
+    # RUNNING. A restart policy would reclaim it after the lease and repeat the paid call, an
+    # unbounded loop the spend cap cannot see.
     assert "restart" not in services["worker"]
     # `deploy.restart_policy` is the other spelling of the same thing: not asserted to be honoured
     # by `docker compose up`, only forbidden so a future change cannot slip it in.

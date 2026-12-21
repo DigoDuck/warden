@@ -19,7 +19,10 @@ config.set_main_option(
 )
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Migrations also run in process (the eval runner, the tests), after the application's
+    # loggers exist. The default (True) would silence all of them: it hid the pricing fallback
+    # WARNING and the OTLP exporter's errors.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

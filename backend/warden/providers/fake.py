@@ -22,6 +22,7 @@ from warden.providers.base import (
     AssistantMessage,
     Completion,
     Message,
+    ProviderError,
     StopReason,
     ToolCall,
     ToolSchema,
@@ -38,11 +39,21 @@ class ScriptExhausted(RuntimeError):
     """
 
 
+class ScriptedError(BaseModel):
+    """A scripted provider failure: the step raises a ProviderError instead of answering."""
+
+    type: str = Field(min_length=1)  # the error_type the ProviderError carries
+    status_code: int | None = None
+    message: str = "scripted provider error"
+
+
 class ScriptStep(BaseModel):
     """One model turn. Either it calls tools, or it speaks and stops."""
 
     tool_calls: list[ToolCall] = Field(default_factory=list)
     text: str = ""
+    # When set, the step raises a ProviderError instead of answering (ADR-035).
+    error: ScriptedError | None = None
     # Seconds the "model" takes to answer. Zero for every normal script; a test that has to
     # kill a real process in the middle of a model call gives that call a long one, so the
     # kill lands inside the call instead of racing it.
@@ -75,9 +86,17 @@ def _parse_step(raw: Any, index: int) -> ScriptStep:
         for position, call in enumerate(calls_raw)
     ]
     text = raw.get("text", "")
-    if not calls and not text:
+    error = ScriptedError.model_validate(raw["error"]) if raw.get("error") is not None else None
+    if error is not None and (calls or text):
+        raise ValueError(f"step {index}: an error step cannot also call tools or speak")
+    if not calls and not text and error is None:
         raise ValueError(f"step {index}: needs either a tool call or text")
-    return ScriptStep(tool_calls=calls, text=text, delay_seconds=float(raw.get("delay_seconds", 0)))
+    return ScriptStep(
+        tool_calls=calls,
+        text=text,
+        error=error,
+        delay_seconds=float(raw.get("delay_seconds", 0)),
+    )
 
 
 def _calls_verdict(step: ScriptStep) -> bool:
@@ -200,12 +219,24 @@ class FakeProvider:
             self._cursor = index + 1
         if step.delay_seconds:
             await asyncio.sleep(step.delay_seconds)
+        if step.error is not None:
+            # After the delay, like a real call that hangs and then fails. In cursor mode the
+            # cursor has already moved, like any answered step; a task that ends this way is
+            # FAILED and never resumed.
+            raise ProviderError(
+                provider=self.name,
+                model=model or self._model,
+                error_type=step.error.type,
+                status_code=step.error.status_code,
+                detail=step.error.message,
+            )
         return self._completion(step, model)
 
     def _completion(self, step: ScriptStep, model: str | None) -> Completion:
         return Completion(
             provider=self.name,
             model=model or self._model,
+            requested_model=model or self._model,
             stop_reason=step.stop_reason,
             text=step.text,
             tool_calls=step.tool_calls,

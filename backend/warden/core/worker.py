@@ -17,6 +17,7 @@ import os
 import pathlib
 import signal
 import socket
+import traceback
 import uuid
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
@@ -30,7 +31,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from warden import telemetry
 from warden.config import get_settings
 from warden.core import cancel, events, queue, spend
-from warden.core.loop import Budget, RunResult, run_task
+from warden.core.loop import (
+    INTERNAL_ERROR_REASON_PREFIX,
+    Budget,
+    RunResult,
+    fail_after_internal_error,
+    run_task,
+)
 from warden.core.replay import ResumeState, rebuild
 from warden.db import make_engine, make_session_factory
 from warden.identity.jwt import KeyPair, load_keys
@@ -495,6 +502,36 @@ class Worker:
                     # workspace alone for whoever owns it now.
                     lease_lost = True
                     return None
+                except Exception as exc:
+                    # Last resort (ADR-035). Anything that escapes the loop and is not a
+                    # lease loss (a bug, ScriptExhausted, an unpriced model, a database error)
+                    # used to kill this process and leave the task RUNNING: once its lease
+                    # expired the next worker reclaimed it and repeated a call that was
+                    # already paid for. So close the task instead of dying.
+                    #
+                    # Why `Exception` and so broad: the point is every bug that fires after
+                    # a paid call, which cannot be listed in advance. It stays loud, never
+                    # silent: the traceback goes to stderr, the reason names the exception
+                    # type, the audit log and a FAILED task in the metrics keep it.
+                    # Why only the type name in the reason: the message of an arbitrary
+                    # exception can quote a path, a statement or tool output, and the reason
+                    # is stored and shown; the full traceback is in the worker log.
+                    # Why the rollback: the run's session holds half a step that was never
+                    # checkpointed (ADR-034 residual 2); it must not ride along with the
+                    # terminal state written by a fresh session.
+                    # The re-raise rule: if closing the task fails with anything but
+                    # LeaseLost, that error escapes this clause and the worker dies as it
+                    # always did. A live worker that could not record the failure would
+                    # reclaim the task after the lease and loop on a paid call.
+                    traceback.print_exc()
+                    await session.rollback()
+                    failed = await self._fail_after_crash(task_id, exc)
+                    if failed is None:
+                        # Someone else owns the task, or it is parked or already terminal:
+                        # leave the workspace alone (a terminal task's volume is swept by
+                        # the janitor, `discard_orphaned_workspace_volumes`).
+                        lease_lost = True
+                    return failed
                 await session.commit()
                 return result
         finally:
@@ -512,6 +549,17 @@ class Worker:
                     finished = await session.get(Task, task_id)
                     if finished is not None and finished.status in TERMINAL_STATUSES:
                         await asyncio.to_thread(discard_workspace_volume, str(task_id))
+
+    async def _fail_after_crash(self, task_id: uuid.UUID, exc: Exception) -> RunResult | None:
+        """Close a task whose run crashed, in a session of its own (the run's is unusable).
+        None means it could not or should not be closed because the lease is gone. Every other
+        error propagates on purpose: see the re-raise rule in `run_once`."""
+        reason = f"{INTERNAL_ERROR_REASON_PREFIX}{type(exc).__name__}; see the worker log"
+        async with self._sessions() as session:
+            try:
+                return await fail_after_internal_error(session, task_id, self.id, reason=reason)
+            except queue.LeaseLost:
+                return None
 
     async def run_forever(self) -> None:
         # Once at start (an orphan from before this process existed has been waiting
