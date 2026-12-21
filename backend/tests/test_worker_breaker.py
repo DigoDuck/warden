@@ -299,8 +299,13 @@ async def test_a_real_worker_exits_non_zero_after_three_crashes_and_leaves_the_r
         assert len({t.claimed_by for t in failed}) == 1
         assert all(t.claimed_by is None for t in queued_tasks)
 
+        # The handled exit, not an uncaught CrashLoop: `main()` prints this exact line and then
+        # "worker stopped". An exception escaping `asyncio.run` would also exit 1 and also print
+        # the message, but inside a fourth traceback and without either of these two strings.
+        assert f"worker {failed[0].claimed_by}: the last 3 runs in a row crashed" in output
         assert "not claiming any more tasks" in output
-        assert output.count("Traceback (most recent call last)") >= 3
+        assert "worker stopped" in output
+        assert output.count("Traceback (most recent call last)") == 3
         assert output.count("ScriptExhausted") >= 3
         for task_id in task_ids:
             assert _containers_for(task_id) == []
