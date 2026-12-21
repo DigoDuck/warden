@@ -93,6 +93,22 @@ POLICY_FILE = REPO_ROOT / "policies" / "default.yaml"
 DEMO_SCRIPT = REPO_ROOT / "examples" / "demo-script.yaml"
 
 
+# How many runs in a row may end in the last-resort guard before the worker stops claiming
+# (ADR-035 D10). Three is a judgment call: one crash can be one task's own bad input, two can
+# be a coincidence, three with no run ending normally in between is the same bug every time.
+# ponytail: the count is per process and forgotten on restart; upgrade it when several
+# workers or a supervisor exist.
+MAX_CONSECUTIVE_CRASHES = 3
+
+
+class CrashLoop(RuntimeError):
+    """The worker's last-resort guard fired `MAX_CONSECUTIVE_CRASHES` times in a row.
+
+    Raised by `Worker.run_once` instead of claiming a task: fail closed, so no caller that
+    loops on `run_once` can keep spending on a bug that is already known to repeat.
+    """
+
+
 def worker_id() -> str:
     """Identifies the holder of a lease. Host and pid make a dead one recognisable."""
     return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
@@ -389,6 +405,7 @@ class Worker:
         self._keep_workspaces = keep_workspaces
         self.id = worker_id()
         self._stopping = asyncio.Event()
+        self._consecutive_crashes = 0
 
     def _note_cap(self, capped: bool, spent: Decimal | None) -> None:
         """Say so once when the worker enters the capped state and once when it leaves it.
