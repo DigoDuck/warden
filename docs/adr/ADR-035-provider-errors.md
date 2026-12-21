@@ -340,10 +340,10 @@ paga por tarefa da fila (risco residual 6).
   rodou na chamada anterior); a quarta nunca é reivindicada e fica `QUEUED` com `claimed_by` nulo. O
   contador não zera depois do disparo: só um processo novo começa do zero.
 - **`main()` sai com 1 e ainda limpa:** captura `CrashLoop` ao lado de `KeyboardInterrupt`, imprime
-  `worker <id>: <mensagem>` no stderr, roda o mesmo encerramento de antes (fecha o engine, descarrega
-  o tracing) e devolve 1 em vez de 0. Testado: o processo real sai com 1 e o log tem a linha tratada
-  `worker <id>: ...`, `worker stopped` e exatamente três tracebacks. O descarregamento do tracing nesse caminho **não foi verificado** (os testes rodam sem
-  coletor).
+  `worker <id>: <mensagem>` no stderr, roda o mesmo encerramento de antes (fecha o engine,
+  descarrega o tracing) e devolve 1 em vez de 0. Testado: o processo real sai com 1 e o log tem a
+  linha tratada `worker <id>: ...`, `worker stopped` e exatamente três tracebacks. O descarregamento
+  do tracing nesse caminho **não foi verificado** (os testes rodam sem coletor).
 - **Rejeitado:** o contador no banco (uma migração, e compartilhá-lo entre workers é outra decisão);
   uma configuração ou variável de ambiente para o limite (superfície nova para um número que ninguém
   ainda precisou mudar); parar só em `run_forever` (um chamador de `run_once` o contornaria); contar
@@ -361,10 +361,10 @@ Cada alternativa rejeitada está na decisão a que pertence: capturar `anthropic
 reusar `_RunStopped`, uma coluna `failure_kind` ou nenhuma linha (D4); guardar só erros de provider,
 guardar sem fechar a tarefa ou commitar as linhas pendentes (D6); fallback em três cópias, nome
 pedido em `model`, linha mais cara ou uma coluna `priced_as` (D7); uma classe de provider à mão ou
-monkeypatch (D9); o contador no banco, uma configuração para o limite, parar só em `run_forever`
-ou contar erros de provider (D10). Proibidos nesta trilha: a política de `restart:` do worker e qualquer retry,
-backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter OpenAI-compatível
-(trilha 2.1) e o `ResilientProvider` (trilha 2.2).
+monkeypatch (D9); o contador no banco, uma configuração para o limite, parar só em `run_forever` ou
+contar erros de provider (D10). Proibidos nesta trilha: a política de `restart:` do worker e
+qualquer retry, backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter
+OpenAI-compatível (trilha 2.1) e o `ResilientProvider` (trilha 2.2).
 
 ## Consequências
 
@@ -394,26 +394,28 @@ backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter Ope
      chamada e falha do mesmo jeito, e na terceira queda seguida o disjuntor da D10 o faz parar e
      sair com 1, deixando o resto da fila `QUEUED`. O limite é de até três execuções que caem por
      processo, cada uma com as chamadas pagas que fez antes de cair, limitadas pelo orçamento da
-     tarefa (o disjuntor conta execuções, não chamadas). Antes da guarda o worker morria na primeira. O
-     limite não cobre: vários workers (cada um tem o seu contador, então o custo se multiplica pelo
-     número deles); um reinício, que zera a contagem; quedas intercaladas com execuções normais, que
-     nunca disparam o disjuntor; e `make evals-coding` e os evals comportamentais, que montam um
-     `Worker` por item, então ali o limite continua sendo o tamanho do dataset. Uma indisponibilidade
-     do provider continua esvaziando a fila (inalterado, trilha 2.2). Se o erro
-     cai entre o flush da linha de `model_calls` e o checkpoint seguinte (o resíduo 2 da ADR-034),
-     a guarda desfaz a linha e o teto de 24 h não vê essas chamadas: o limite são as três execuções
-     que caem por processo do worker (o tamanho do dataset, em `make evals-coding`), não o teto. Se cai depois do checkpoint, cada linha
-     está gravada e o teto segura. Um erro determinístico antes de qualquer chamada falha três
-     tarefas sem custo e então para o worker. O sinal para o operador é o worker sair com 1 e
-     uma sequência de tarefas `FAILED` com o mesmo `internal error: <tipo>`; ler o log antes de
-     religá-lo é a resposta.
+     tarefa (o disjuntor conta execuções, não chamadas). Antes da guarda o worker morria na
+     primeira. O limite não cobre: vários workers (cada um tem o seu contador, então o custo se
+     multiplica pelo número deles); um reinício, que zera a contagem; quedas intercaladas com
+     execuções normais, que nunca disparam o disjuntor; e `make evals-coding` e os evals
+     comportamentais, que montam um `Worker` por item, então ali o limite continua sendo o tamanho
+     do dataset. Uma indisponibilidade do provider continua esvaziando a fila (inalterado, trilha
+     2.2). Se o erro cai entre o flush da linha de `model_calls` e o checkpoint seguinte (o resíduo
+     2 da ADR-034), a guarda desfaz a linha e o teto de 24 h não vê essas chamadas: o limite são as
+     três execuções que caem por processo do worker (o tamanho do dataset, em `make evals-coding`),
+     não o teto. Se cai depois do checkpoint, cada linha está gravada e o teto segura. Um erro
+     determinístico antes de qualquer chamada, dentro da execução guardada, falha três tarefas sem
+     custo e então para o worker; fora dela (`Sandbox.create`, `self._provider_factory()`) o worker
+     morre na primeira tarefa, como antes (lido em `core/worker.py::run_once`, não executado). O
+     sinal para o operador é o worker sair com 1 e uma sequência de tarefas `FAILED` com o mesmo
+     `internal error: <tipo>`; ler o log antes de religá-lo é a resposta.
 - **Uma indisponibilidade do provider esvazia a fila.** Enquanto o provider estiver fora do ar o
   worker continua reivindicando, e cada tarefa da fila termina `FAILED` na sua primeira chamada de
-  modelo, depois das tentativas do próprio SDK. Nenhuma espera entre tarefas e nenhum disjuntor
-  para erros de provider existem hoje (o da D10 conta só quedas internas, não erros de provider):
-  são da trilha 2.2 (`ResilientProvider`). Quem enviou as tarefas precisa
-  reenviá-las. É o preço da regra do dono (falhar na hora, sem retry do control plane), aceito
-  porque a alternativa sem contador poderia repetir chamadas pagas.
+  modelo, depois das tentativas do próprio SDK. Nenhuma espera entre tarefas e nenhum disjuntor para
+  erros de provider existem hoje (o da D10 conta só quedas internas, não erros de provider): são da
+  trilha 2.2 (`ResilientProvider`). Quem enviou as tarefas precisa reenviá-las. É o preço da regra
+  do dono (falhar na hora, sem retry do control plane), aceito porque a alternativa sem contador
+  poderia repetir chamadas pagas.
 - **Limites conhecidos da guarda:**
   1. Ela não olha um cancelamento pendente. Se um cancelamento do usuário mata o sandbox e uma
      chamada seguinte ao sandbox levanta algo que o loop não trata, a tarefa é gravada `FAILED` com
