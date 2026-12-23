@@ -33,6 +33,7 @@ def _free_port() -> int:
 
 
 def _status(url: str) -> int | None:
+    __tracebackhide__ = True  # the URL may carry the planted value
     with contextlib.suppress(OSError), _HTTP.open(url, timeout=5) as response:
         return int(response.status)
     return None

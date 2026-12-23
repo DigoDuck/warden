@@ -656,9 +656,11 @@ def test_the_runner_process_logs_json_across_its_own_migration() -> None:
     finally:
         asyncio.run(_drop_database(scratch))
 
-    assert done.returncode == 1  # nothing was scored
-    assert "issue-09 - budget cap" in done.stdout
     plain, loggers = _stderr_loggers(done.stderr)
+    # Exit 1: nothing was scored. Computed first: an assert naming `done` would print the
+    # child's whole output on a failure.
+    checked = (done.returncode, "issue-09 - budget cap" in done.stdout)
+    assert checked == (1, True), f"{plain} plain line(s), {len(loggers)} JSON"
     assert plain == 0, f"{plain} plain line(s) on stderr, {len(loggers)} JSON"
     assert any(name.startswith("alembic") for name in loggers), sorted(set(loggers))
 
