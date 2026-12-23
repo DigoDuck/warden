@@ -137,7 +137,7 @@ def test_redact_stays_fast_on_a_long_run_that_only_looks_like_a_jwt(unit: str) -
         "laughs_" + "a1" * 14 + "a",
         "github_pat_token_name",
         "sk-ant-api03-tooshort",
-        "eyJhbGci.eyJzdWIi.c2ln",
+        "eyJhbGci.eyJzdWIi.c2lnbmF0dXJl",
         # Exactly 16 characters after the AWS prefix: a longer upper-case run is something else.
         fake_secrets.aws_access_key() + "EXTRA",
     ],
