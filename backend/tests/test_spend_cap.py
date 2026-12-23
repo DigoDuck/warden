@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from tests.logs_support import JsonLogs
 from tests.test_worker import _allow_all
 from warden.core import queue, spend
 from warden.core.worker import Worker
@@ -192,7 +193,7 @@ async def test_the_worker_says_once_when_it_is_capped_and_once_when_it_is_not(
     session_factory: async_sessionmaker[AsyncSession],
     keys: KeyPair,
     tmp_path: pathlib.Path,
-    capsys: pytest.CaptureFixture[str],
+    json_logs: JsonLogs,
 ) -> None:
     baseline = await spend.spent_in_window(session)
     await _spend(session, Decimal("1"))
@@ -207,13 +208,26 @@ async def test_the_worker_says_once_when_it_is_capped_and_once_when_it_is_not(
 
     assert await worker.run_once() is None
     assert await worker.run_once() is None
-    out = capsys.readouterr().out
-    assert out.count("spend cap reached") == 1
-    assert "not claiming" in out
+    reached = [ln for ln in json_logs.lines() if ln["event"] == "worker.spend_cap_reached"]
+    count = len(reached)
+    assert count == 1
+    fields_ok = (
+        reached[0]["level"] == "warning"
+        and reached[0].get("cap_usd") == str(baseline + 1)
+        and isinstance(reached[0].get("spent_usd"), str)
+        and reached[0].get("worker_id") == worker.id
+    )
+    assert fields_ok
 
     await session.execute(text("TRUNCATE tasks, users CASCADE"))
     await session.commit()
     assert await worker.run_once() is None
-    out = capsys.readouterr().out
-    assert out.count("claiming again") == 1
-    assert "spend cap reached" not in out
+    transitions = [
+        (line["event"], line["level"])
+        for line in json_logs.lines()
+        if line["event"].startswith("worker.spend_cap_")
+    ]
+    assert transitions == [
+        ("worker.spend_cap_reached", "warning"),
+        ("worker.spend_cap_cleared", "info"),
+    ]
