@@ -9,6 +9,12 @@ from warden.api.app import create_app
 from warden.config import get_settings
 from warden.db import make_engine, make_session_factory
 from warden.identity import load_keys
+from warden.telemetry import configure_logging
+
+# At import, and before anything that can fail or log: uvicorn installed its own plain-text
+# handlers before it imported this module, and this takes its lines (access lines carry query
+# strings) back into the redacted JSON pipeline, settings and key errors included.
+configure_logging()
 
 _settings = get_settings()
 

@@ -606,7 +606,7 @@ def test_a_behavioral_case_that_blows_up_has_a_redacted_detail(
 
 def _stderr_loggers(text_: str) -> tuple[int, list[str]]:
     """How many non-empty lines are not a JSON object, and the logger of each one that is."""
-    __tracebackhide__ = True  # as in the backend's logs_support: no log text in a failure
+    __tracebackhide__ = True  # as in logs_support: no log text in a failure
     plain, loggers = 0, []
     for raw in text_.splitlines():
         if not raw.strip() or raw.startswith("Coverage.py warning"):
