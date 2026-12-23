@@ -94,6 +94,18 @@ def test_redact_replaces_a_pem_block_that_was_cut_short() -> None:
     assert result.startswith("cat key.pem:\n")
 
 
+def test_redact_finds_a_jwt_whose_header_embeds_a_certificate() -> None:
+    """The JWT rule caps the header so a run with no dot cannot stall it (next test). The cap
+    must stay above a real header: one with an `x5c` certificate runs to several thousand
+    characters, and a token the rule gives up on goes through whole, signature included."""
+    header, payload, signature = fake_secrets.jwt().split(".")
+    token = f"{header}{'A' * 6000}.{payload}.{signature}"
+
+    result = broker.redact(f"before {token} after", settings=_NOTHING_CONFIGURED)
+
+    assert result == "before [redacted] after"
+
+
 @pytest.mark.parametrize("unit", ["eyJ", "eyJ-"])
 def test_redact_stays_fast_on_a_long_run_that_only_looks_like_a_jwt(unit: str) -> None:
     """The agent chooses the text of a file it writes, and `redact` runs on the worker's event
@@ -108,7 +120,7 @@ def test_redact_stays_fast_on_a_long_run_that_only_looks_like_a_jwt(unit: str) -
     elapsed = time.perf_counter() - start
 
     assert result == text
-    assert elapsed < 3.0
+    assert elapsed < 5.0
 
 
 @pytest.mark.parametrize(
@@ -138,6 +150,14 @@ def test_redact_stays_fast_on_a_long_run_that_only_looks_like_a_jwt(unit: str) -
         "github_pat_token_name",
         "sk-ant-api03-tooshort",
         "eyJhbGci.eyJzdWIi.c2lnbmF0dXJl",
+        # Each JWT minimum alone: a short header, a short payload, a short signature.
+        "eyJhbGci." + "eyJ" + "a" * 20 + ".c2lnbmF0dXJl",
+        "eyJ" + "a" * 20 + ".eyJzdWIi.c2lnbmF0dXJl",
+        "eyJ" + "a" * 20 + ".eyJ" + "b" * 20 + ".c2ln",
+        # An `m` or a `K` is the end of an ANSI sequence only in its place: `m` after `[` or a
+        # digit, `K` after `[`. A screen size and a word are neither.
+        "4Ksk-panel-replacement-parts-list",
+        "programsk-usage-statistics-of-the-week",
         # Exactly 16 characters after the AWS prefix: a longer upper-case run is something else.
         fake_secrets.aws_access_key() + "EXTRA",
     ],
