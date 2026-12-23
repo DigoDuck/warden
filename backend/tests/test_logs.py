@@ -19,7 +19,7 @@ import structlog
 from pydantic import ValidationError
 
 from tests import fake_secrets, tracing_support
-from tests.logs_support import JsonLogs
+from tests.logs_support import JsonLogs, event_counts
 from warden import telemetry
 from warden.config import Settings, get_settings
 from warden.providers.pricing import billed_model
@@ -388,3 +388,18 @@ def test_an_unraisable_exception_is_logged_as_json(
     assert traced == [True, True]
     located = "where" in line
     assert located
+
+
+def test_event_counts_never_shows_a_foreign_message(json_logs: JsonLogs) -> None:
+    planted = fake_secrets.github_pat()
+    get_logger("warden.probe").info("task.started")
+    logging.getLogger("some.library").warning("call failed with %s", planted)
+    # Hand-built, so the value is still there: the helper must hide it even if redaction regresses.
+    unredacted = json.dumps({"event": f"Task exception was never retrieved: {planted}"})
+
+    counts = event_counts(json_logs.text + unredacted + "\n")
+
+    leaked = sum(planted in key for key in counts)
+    assert leaked == 0
+    shown = (counts.get("task.started"), counts.get("<library line>"), len(counts))
+    assert shown == (1, 2, 2)
