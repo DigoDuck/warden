@@ -85,7 +85,12 @@ SECRET_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         # AWS access key id: fixed prefix, then exactly 16 upper-case alphanumerics.
         r"(?:AKIA|ASIA)[0-9A-Z]{16}\b",
         # A JWT: header and payload are base64url JSON, which always starts with `eyJ` ("{\"").
-        r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}",
+        # The only rule that needs something AFTER a long run (the dot), so the only one that
+        # can go quadratic: on text with no dot, every `eyJ` would rescan to the end of the
+        # run. The header is capped (4096 characters: room for one embedded certificate, not
+        # for a chain) so each attempt is bounded, and both runs are possessive (`+` after the
+        # braces): a dot is not in the class, so backing off inside a run can never find one.
+        r"eyJ[A-Za-z0-9_-]{10,4096}+\.eyJ[A-Za-z0-9_-]{10,}+\.[A-Za-z0-9_-]{8,}",
         # A PEM private key, up to its END line or, when the text was truncated before it
         # (stored output is capped), to the end of the string: a cut footer must not save the body.
         r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
