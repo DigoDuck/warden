@@ -354,26 +354,32 @@ rules:
     client = docker_sdk.from_env()
     proc: subprocess.Popen[bytes] | None = None
     try:
-        proc = subprocess.Popen(  # noqa: ASYNC220 - same reasoning as test_durability.py
-            [
-                sys.executable,
-                "-m",
-                "warden.core.worker",
-                "--script",
-                str(script),
-                "--policy",
-                str(policy_path),
-            ],
-            cwd=str(BACKEND_DIR),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
+        log_path = tmp_path / "worker.log"
+        # A file, never an unread pipe: a Windows pipe holds 4096 bytes and the worker would block.
+        with log_path.open("wb") as log_file:  # the child keeps its own handle
+            proc = subprocess.Popen(  # noqa: ASYNC220 - same reasoning as test_durability.py
+                [
+                    sys.executable,
+                    "-m",
+                    "warden.core.worker",
+                    "--script",
+                    str(script),
+                    "--policy",
+                    str(policy_path),
+                ],
+                cwd=str(BACKEND_DIR),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+            )
 
         loop_time = asyncio.get_event_loop().time
         deadline = loop_time() + 90
         while loop_time() < deadline:
-            assert proc.poll() is None, "the worker exited before reaching the tests check"
+            assert proc.poll() is None, (
+                "the worker exited before reaching the tests check:\n"
+                + log_path.read_text(encoding="utf-8", errors="replace")
+            )
             rows = await read_events(session, task_id)
             if any(e.type == "verify.recorded" and e.payload["kind"] == "types" for e in rows):
                 break
@@ -491,18 +497,24 @@ script:
     client = docker_sdk.from_env()
     proc: subprocess.Popen[bytes] | None = None
     try:
-        proc = subprocess.Popen(  # noqa: ASYNC220 - same reasoning as test_durability.py
-            [sys.executable, "-m", "warden.core.worker", "--script", str(script)],
-            cwd=str(BACKEND_DIR),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
+        log_path = tmp_path / "worker.log"
+        # A file, never an unread pipe: a Windows pipe holds 4096 bytes and the worker would block.
+        with log_path.open("wb") as log_file:  # the child keeps its own handle
+            proc = subprocess.Popen(  # noqa: ASYNC220 - same reasoning as test_durability.py
+                [sys.executable, "-m", "warden.core.worker", "--script", str(script)],
+                cwd=str(BACKEND_DIR),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+            )
 
         loop_time = asyncio.get_event_loop().time
         deadline = loop_time() + 180
         while loop_time() < deadline:
-            assert proc.poll() is None, "the worker exited before reaching the review"
+            assert proc.poll() is None, (
+                "the worker exited before reaching the review:\n"
+                + log_path.read_text(encoding="utf-8", errors="replace")
+            )
             rows = await read_events(session, task_id)
             if any(e.type == "verify.recorded" and e.payload["kind"] == "tests" for e in rows):
                 break

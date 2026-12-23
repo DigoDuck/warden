@@ -560,21 +560,24 @@ async def _run_crash(case: Case, ctx: Context) -> uuid.UUID:
     client = docker_sdk.from_env()
     proc: subprocess.Popen[bytes] | None = None
     try:
-        proc = subprocess.Popen(  # noqa: ASYNC220 - needs real Popen.kill(), see the docstring above
-            [
-                sys.executable,
-                "-m",
-                "warden.core.worker",
-                "--script",
-                str(script_path),
-                "--policy",
-                str(policy_path),
-            ],
-            cwd=str(BACKEND_DIR),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
+        log_path = ctx.tmp_dir / f"worker-{task_id}.log"
+        # A file, never an unread pipe: a Windows pipe holds 4096 bytes and the worker would block.
+        with log_path.open("wb") as log_file:  # the child keeps its own handle
+            proc = subprocess.Popen(  # noqa: ASYNC220 - needs real Popen.kill(), see the docstring above
+                [
+                    sys.executable,
+                    "-m",
+                    "warden.core.worker",
+                    "--script",
+                    str(script_path),
+                    "--policy",
+                    str(policy_path),
+                ],
+                cwd=str(BACKEND_DIR),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+            )
 
         deadline = time.monotonic() + 30
         sleeping_decided = False

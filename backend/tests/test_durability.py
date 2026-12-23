@@ -515,21 +515,24 @@ script:
         # `Popen.kill()` specifically (TerminateProcess on Windows, SIGKILL on Linux, no
         # cleanup handlers run either way), and the polling loop below already yields to the
         # event loop between checks, so a plain blocking start is not worth the extra layer.
-        proc = subprocess.Popen(  # noqa: ASYNC220
-            [
-                sys.executable,
-                "-m",
-                "warden.core.worker",
-                "--script",
-                str(script_path),
-                "--policy",
-                str(policy_path),
-            ],
-            cwd=str(BACKEND_DIR),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
+        log_path = tmp_path / "worker.log"
+        # A file, never an unread pipe: a Windows pipe holds 4096 bytes and the worker would block.
+        with log_path.open("wb") as log_file:  # the child keeps its own handle
+            proc = subprocess.Popen(  # noqa: ASYNC220
+                [
+                    sys.executable,
+                    "-m",
+                    "warden.core.worker",
+                    "--script",
+                    str(script_path),
+                    "--policy",
+                    str(policy_path),
+                ],
+                cwd=str(BACKEND_DIR),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+            )
 
         # From the test's OWN connection, which never shares a transaction with the
         # subprocess's: under Postgres's default READ COMMITTED isolation every new
@@ -539,7 +542,10 @@ script:
         deadline = asyncio.get_event_loop().time() + 30
         sleeping_decided = False
         while asyncio.get_event_loop().time() < deadline:
-            assert proc.poll() is None, "the worker exited before reaching the sleeping call"
+            assert proc.poll() is None, (
+                "the worker exited before reaching the sleeping call:\n"
+                + log_path.read_text(encoding="utf-8", errors="replace")
+            )
             rows = await read_events(session, task_id)
             if any(
                 e.type == "policy.decided" and e.payload.get("tool") == "run_command" for e in rows
@@ -810,18 +816,24 @@ async def test_a_worker_killed_inside_the_planner_call_plans_once_on_resume(
     client = docker_sdk.from_env()
     proc: subprocess.Popen[bytes] | None = None
     try:
-        proc = subprocess.Popen(  # noqa: ASYNC220 - same reasoning as above
-            [sys.executable, "-m", "warden.core.worker", "--script", str(slow_script)],
-            cwd=str(BACKEND_DIR),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
+        log_path = tmp_path / "worker.log"
+        # A file, never an unread pipe: a Windows pipe holds 4096 bytes and the worker would block.
+        with log_path.open("wb") as log_file:  # the child keeps its own handle
+            proc = subprocess.Popen(  # noqa: ASYNC220 - same reasoning as above
+                [sys.executable, "-m", "warden.core.worker", "--script", str(slow_script)],
+                cwd=str(BACKEND_DIR),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+            )
 
         loop_time = asyncio.get_event_loop().time
         deadline = loop_time() + 180
         while loop_time() < deadline:
-            assert proc.poll() is None, "the worker exited before reaching the planner"
+            assert proc.poll() is None, (
+                "the worker exited before reaching the planner:\n"
+                + log_path.read_text(encoding="utf-8", errors="replace")
+            )
             if any(e.type == "task.created" for e in await read_events(session, task_id)):
                 break
             await asyncio.sleep(0.2)
