@@ -303,8 +303,9 @@ async def test_a_real_worker_exits_non_zero_after_three_crashes_and_leaves_the_r
         assert all(t.claimed_by is None for t in queued_tasks)
 
         # The handled exit, not an uncaught CrashLoop: `main()` logs `worker.crash_loop` and
-        # then `worker.stopped`. An exception escaping `asyncio.run` would also exit 1, but as
-        # `process.uncaught_exception` (or `worker.crashed`) and with neither of those two.
+        # then `worker.stopped`. Other failures also exit 1: an exception escaping `asyncio.run` is
+        # logged as `process.uncaught_exception`, with neither of those two, and one caught as
+        # `worker.crashed` is followed by `worker.stopped` but by no `worker.crash_loop`.
         lines = json_lines(output)
         by_event: dict[str, list[dict[str, Any]]] = {}
         for line in lines:
