@@ -234,8 +234,9 @@ escopo; a guarda faz rollback delas).
 
 **Custo se estiver errado:** um erro transitório falha uma tarefa que uma retomada talvez
 terminasse. É visível, reenviar é grátis e nada é pago duas vezes. E um erro determinístico falha
-toda tarefa que o worker pegar, uma chamada paga por tarefa quando ele dispara depois da chamada
-(risco residual 6).
+toda tarefa que o worker pegar, uma chamada paga por tarefa quando ele dispara depois da chamada;
+o disjuntor da D10 limita isso a até três execuções que caem por processo de worker (risco
+residual 6).
 
 ### D7. Uma resposta com modelo sem preço é cobrada pelo preço do modelo pedido
 
@@ -310,6 +311,48 @@ Uma função só, usada por `events.add_model_call` (nos três pontos de chamada
   adapter, o código que decide a classe da exceção); monkeypatch em `messages.create` (o mesmo
   problema).
 
+### D10. Disjuntor: três falhas internas seguidas param o worker
+
+Decisão do dono: "o worker para de pegar tarefas depois de 3 falhas internas seguidas". Sem isso, a
+D6 deixa um furo: um bug determinístico que dispara depois de uma chamada paga custa uma chamada
+paga por tarefa da fila (risco residual 6).
+
+- **O contador mora no objeto `Worker`** (`_consecutive_crashes`), em memória e por processo, de
+  propósito. O limite que o dono pediu é "por worker"; o reinício por um humano é o reset; uma tabela
+  seria uma migração por causa de um contador. O limite é a constante `MAX_CONSECUTIVE_CRASHES = 3`
+  em `core/worker.py`.
+- **O que conta:** +1 cada vez que o `except Exception` de `run_once` termina de tratar uma queda,
+  tenha `_fail_after_crash` devolvido um resultado ou `None` (uma queda é uma queda, de quem quer que
+  seja a tarefa agora). Se o próprio fechamento levantar, a regra de re-raise da D6 já mata o worker.
+- **O que zera:** só o caminho normal de `run_once`, logo depois do `session.commit()`. Toda execução
+  que volta normalmente zera, qualquer que seja o status final (`SUCCEEDED`, `TIMED_OUT`, um `FAILED`
+  por erro de provider, uma tarefa parada em `WAITING_APPROVAL`): ela chegou ao próprio fim sem
+  exceção não tratada. Fila vazia, claim barrado pelo teto, erro transitório de banco no claim e
+  `LeaseLost` não mexem no contador (lido em `core/worker.py::run_once`, não executado).
+- **Por que três:** é um julgamento. Uma queda pode ser a entrada ruim de uma tarefa, duas podem ser
+  coincidência, três seguidas sem nenhuma execução terminando normalmente entre elas é o mesmo bug
+  toda vez.
+- **Fail-closed, em `run_once`:** no topo, antes do claim, se o contador chegou ao limite ele levanta
+  `CrashLoop` (um `RuntimeError`, com a mensagem montada num lugar só: quantas execuções seguidas
+  caíram, que o worker não pega mais tarefas, que as da fila continuam na fila e que os tracebacks
+  estão acima no log). A recusa fica em `run_once`, não em `run_forever`, para que nenhum chamador que
+  repita `run_once` a contorne. A terceira tarefa que caiu já foi tratada por inteiro (o `finally`
+  rodou na chamada anterior); a quarta nunca é reivindicada e fica `QUEUED` com `claimed_by` nulo. O
+  contador não zera depois do disparo: só um processo novo começa do zero.
+- **`main()` sai com 1 e ainda limpa:** captura `CrashLoop` ao lado de `KeyboardInterrupt`, imprime
+  `worker <id>: <mensagem>` no stderr, roda o mesmo encerramento de antes (fecha o engine,
+  descarrega o tracing) e devolve 1 em vez de 0. Testado: o processo real sai com 1 e o log tem a
+  linha tratada `worker <id>: ...`, `worker stopped` e exatamente três tracebacks. O descarregamento
+  do tracing nesse caminho **não foi verificado** (os testes rodam sem coletor).
+- **Rejeitado:** o contador no banco (uma migração, e compartilhá-lo entre workers é outra decisão);
+  uma configuração ou variável de ambiente para o limite (superfície nova para um número que ninguém
+  ainda precisou mudar); parar só em `run_forever` (um chamador de `run_once` o contornaria); contar
+  erros de provider (uma indisponibilidade não é um bug do código; é da trilha 2.2).
+- **Custo se estiver errado:** três é pouco demais se um dia três tarefas ruins seguidas forem
+  normais: o worker para e o operador o religa depois de ler o log, o que é visível e grátis. É
+  demais se cada queda custa caro: até três execuções que caem por processo (cada uma com as
+  chamadas pagas que fez antes de cair, limitadas pelo orçamento da tarefa).
+
 ## Alternativas consideradas
 
 Cada alternativa rejeitada está na decisão a que pertence: capturar `anthropic.APIError` em
@@ -318,9 +361,10 @@ Cada alternativa rejeitada está na decisão a que pertence: capturar `anthropic
 reusar `_RunStopped`, uma coluna `failure_kind` ou nenhuma linha (D4); guardar só erros de provider,
 guardar sem fechar a tarefa ou commitar as linhas pendentes (D6); fallback em três cópias, nome
 pedido em `model`, linha mais cara ou uma coluna `priced_as` (D7); uma classe de provider à mão ou
-monkeypatch (D9). Proibidos nesta trilha: a política de `restart:` do worker e qualquer retry,
-backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter OpenAI-compatível
-(trilha 2.1) e o `ResilientProvider` (trilha 2.2).
+monkeypatch (D9); o contador no banco, uma configuração para o limite, parar só em `run_forever` ou
+contar erros de provider (D10). Proibidos nesta trilha: a política de `restart:` do worker e
+qualquer retry, backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter
+OpenAI-compatível (trilha 2.1) e o `ResilientProvider` (trilha 2.2).
 
 ## Consequências
 
@@ -345,21 +389,33 @@ backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter Ope
      `APITimeoutError`), a tarefa termina `FAILED` com o motivo do provider, não `CANCELLED`, embora
      o cancelamento tenha sido pedido.
   5. A política de `restart:` continua proibida (abaixo).
-  6. Um erro determinístico que dispara depois de uma chamada paga agora se repete uma vez por
-     tarefa: a guarda fecha a tarefa `FAILED` e o worker pega a próxima, que paga a mesma chamada e
-     falha do mesmo jeito. Antes desta trilha o worker morria na primeira e a fila parava. Se o erro
-     cai entre o flush da linha de `model_calls` e o checkpoint seguinte (o resíduo 2 da ADR-034),
-     a guarda desfaz a linha e o teto de 24 h não vê essas chamadas: o limite é o tamanho da fila
-     (ou do dataset, em `make evals-coding`), não o teto. Se cai depois do checkpoint, cada linha
-     está gravada e o teto segura. Um erro determinístico antes de qualquer chamada falha a fila
-     inteira sem custo. O sinal para o operador é uma sequência de tarefas `FAILED` com o mesmo
-     `internal error: <tipo>`; parar o worker é a resposta.
+  6. Um erro determinístico que dispara depois de uma chamada paga se repete até três vezes por
+     processo de worker: a guarda fecha a tarefa `FAILED`, o worker pega a próxima, que paga a mesma
+     chamada e falha do mesmo jeito, e na terceira queda seguida o disjuntor da D10 o faz parar e
+     sair com 1, deixando o resto da fila `QUEUED`. O limite é de até três execuções que caem por
+     processo, cada uma com as chamadas pagas que fez antes de cair, limitadas pelo orçamento da
+     tarefa (o disjuntor conta execuções, não chamadas). Antes da guarda o worker morria na
+     primeira. O limite não cobre: vários workers (cada um tem o seu contador, então o custo se
+     multiplica pelo número deles); um reinício, que zera a contagem; quedas intercaladas com
+     execuções normais, que nunca disparam o disjuntor; e `make evals-coding` e os evals
+     comportamentais, que montam um `Worker` por item, então ali o limite continua sendo o tamanho
+     do dataset. Uma indisponibilidade do provider continua esvaziando a fila (inalterado, trilha
+     2.2). Se o erro cai entre o flush da linha de `model_calls` e o checkpoint seguinte (o resíduo
+     2 da ADR-034), a guarda desfaz a linha e o teto de 24 h não vê essas chamadas: o limite são as
+     três execuções que caem por processo do worker (o tamanho do dataset, em `make evals-coding`),
+     não o teto. Se cai depois do checkpoint, cada linha está gravada e o teto segura. Um erro
+     determinístico antes de qualquer chamada, dentro da execução guardada, falha três tarefas sem
+     custo e então para o worker; fora dela (`Sandbox.create`, `self._provider_factory()`) o worker
+     morre na primeira tarefa, como antes (lido em `core/worker.py::run_once`, não executado). O
+     sinal para o operador é o worker sair com 1 e uma sequência de tarefas `FAILED` com o mesmo
+     `internal error: <tipo>`; ler o log antes de religá-lo é a resposta.
 - **Uma indisponibilidade do provider esvazia a fila.** Enquanto o provider estiver fora do ar o
   worker continua reivindicando, e cada tarefa da fila termina `FAILED` na sua primeira chamada de
-  modelo, depois das tentativas do próprio SDK. Nenhuma espera entre tarefas e nenhum circuit
-  breaker existem hoje: são da trilha 2.2 (`ResilientProvider`). Quem enviou as tarefas precisa
-  reenviá-las. É o preço da regra do dono (falhar na hora, sem retry do control plane), aceito
-  porque a alternativa sem contador poderia repetir chamadas pagas.
+  modelo, depois das tentativas do próprio SDK. Nenhuma espera entre tarefas e nenhum disjuntor para
+  erros de provider existem hoje (o da D10 conta só quedas internas, não erros de provider): são da
+  trilha 2.2 (`ResilientProvider`). Quem enviou as tarefas precisa reenviá-las. É o preço da regra
+  do dono (falhar na hora, sem retry do control plane), aceito porque a alternativa sem contador
+  poderia repetir chamadas pagas.
 - **Limites conhecidos da guarda:**
   1. Ela não olha um cancelamento pendente. Se um cancelamento do usuário mata o sandbox e uma
      chamada seguinte ao sandbox levanta algo que o loop não trata, a tarefa é gravada `FAILED` com
@@ -391,7 +447,8 @@ backoff ou re-fila pelo control plane. Fora do escopo e agendados: o adapter Ope
 - **A política de `restart:` do worker continua proibida**, e o teste em `tests/test_compose.py`
   continua. O motivo que resta: uma exceção que escapa do loop ainda pode derrubar o worker quando
   ele não consegue registrar a falha (banco fora do ar, ou um bug no próprio `_finish`). Uma
-  política de restart o religaria, ele reivindicaria a tarefa depois do lease e repetiria a chamada
+  política de restart o religaria (e zeraria o contador do disjuntor da D10, que só vale porque nada
+  reinicia o worker), ele reivindicaria a tarefa depois do lease e repetiria a chamada
   paga, que é o laço que esta ADR tirou do caminho comum. Se o worker sair com traceback, leia o log
   antes de reiniciar.
 - **O que a trilha 0.3 (logs estruturados, ADR-036) herda.** O `traceback.print_exc()` da guarda é o

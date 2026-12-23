@@ -17,6 +17,7 @@ import os
 import pathlib
 import signal
 import socket
+import sys
 import traceback
 import uuid
 from collections.abc import Callable
@@ -91,6 +92,22 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 WORKSPACE = REPO_ROOT / "examples" / "target-repo"
 POLICY_FILE = REPO_ROOT / "policies" / "default.yaml"
 DEMO_SCRIPT = REPO_ROOT / "examples" / "demo-script.yaml"
+
+
+# How many runs in a row may end in the last-resort guard before the worker stops claiming
+# (ADR-035 D10). Three is a judgment call: one crash can be one task's own bad input, two can
+# be a coincidence, three with no run ending normally in between is the same bug every time.
+# ponytail: the count is per process and forgotten on restart; upgrade it when several
+# workers or a supervisor exist.
+MAX_CONSECUTIVE_CRASHES = 3
+
+
+class CrashLoop(RuntimeError):
+    """The worker's last-resort guard fired `MAX_CONSECUTIVE_CRASHES` times in a row.
+
+    Raised by `Worker.run_once` instead of claiming a task: fail closed, so no caller that
+    loops on `run_once` can keep spending on a bug that is already known to repeat.
+    """
 
 
 def worker_id() -> str:
@@ -389,6 +406,7 @@ class Worker:
         self._keep_workspaces = keep_workspaces
         self.id = worker_id()
         self._stopping = asyncio.Event()
+        self._consecutive_crashes = 0
 
     def _note_cap(self, capped: bool, spent: Decimal | None) -> None:
         """Say so once when the worker enters the capped state and once when it leaves it.
@@ -417,6 +435,16 @@ class Worker:
         before trying again, which is what turns a downed database (seen for real when Docker
         Desktop restarts) into a worker that keeps polling instead of one that dies.
         """
+        # Fail closed (ADR-035 D10): checked before the claim, so the task after the third crash
+        # is never touched and stays QUEUED for a human to look at. Here and not in
+        # `run_forever` so that no caller looping on `run_once` can walk around it. The count
+        # is never reset after a trip: only a new process starts from zero.
+        if self._consecutive_crashes >= MAX_CONSECUTIVE_CRASHES:
+            raise CrashLoop(
+                f"the last {self._consecutive_crashes} runs in a row crashed; this worker is "
+                "not claiming any more tasks and the queued ones stay queued; the "
+                "tracebacks are above in this log"
+            )
         try:
             async with self._sessions() as session:
                 task = await queue.claim(
@@ -526,6 +554,10 @@ class Worker:
                     traceback.print_exc()
                     await session.rollback()
                     failed = await self._fail_after_crash(task_id, exc)
+                    # Counted whether or not this worker still owned the task: a crash is a
+                    # crash. Only a run that returns normally (below) clears the count, so
+                    # crashes with a normal run in between never add up to a trip.
+                    self._consecutive_crashes += 1
                     if failed is None:
                         # Someone else owns the task, or it is parked or already terminal:
                         # leave the workspace alone (a terminal task's volume is swept by
@@ -533,6 +565,9 @@ class Worker:
                         lease_lost = True
                     return failed
                 await session.commit()
+                # Whatever the final status, the run reached its own end without an unhandled
+                # exception: that is what breaks a streak of crashes.
+                self._consecutive_crashes = 0
                 return result
         finally:
             beat.cancel()
@@ -654,16 +689,22 @@ async def main() -> int:  # pragma: no cover - process entry point
         f"worker {worker.id} waiting for tasks (provider={provider_note}, "
         f"spend cap US$ {settings.warden_daily_spend_cap_usd} per 24 h)"
     )
+    exit_code = 0
     try:
         await worker.run_forever()
     except KeyboardInterrupt:
         worker.stop()
+    except CrashLoop as exc:
+        print(f"worker {worker.id}: {exc}", file=sys.stderr)
+        exit_code = 1
     print("worker stopped")
+    # The same shutdown on the way out of a trip: the spans of the crashed tasks are exactly
+    # the ones worth flushing.
     await engine.dispose()
     if tracing is not None:
         # Flushes what the batch exporter still holds; bounded by the exporter's own timeout.
         tracing.shutdown()
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -102,7 +102,8 @@ services:
   # database is down, or a bug in the terminal path itself). The task is then left RUNNING; a
   # restart policy would bring the worker back, reclaim it after the lease and repeat a call that
   # was already paid for, and the spend cap may never see it. Restart by hand, after reading
-  # `docker compose logs worker`.
+  # `docker compose logs worker`. The crash breaker's exit (three internal crashes in a row,
+  # ADR-035 D10) only holds because nothing restarts the worker: a restart would reset the count.
   worker:
     <<: *backend
     command: python -m warden.core.worker
