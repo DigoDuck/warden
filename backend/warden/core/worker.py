@@ -58,7 +58,9 @@ from warden.tools.sandboxed import build_publish_registry, build_registry
 from warden.verify.reviewer import ProviderReviewer, Reviewer
 from warden.verify.runner import EvidenceCollector, Verifier
 
-log = get_logger(__name__)
+# Named by hand: this module is the process entry point, so under `python -m` its
+# `__name__` is "__main__", and one event would have two logger names.
+log = get_logger("warden.core.worker")
 
 # Where the first claim of a task keeps the id of its root span, next to `tasks.trace_id`
 # (ADR-033). A later claim hangs its own `task.run` under it, which is how one task stays one trace.
