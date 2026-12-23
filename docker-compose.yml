@@ -12,10 +12,13 @@ x-backend: &backend
     # beat the .env file in pydantic-settings, so a localhost URL there cannot leak in.
     DATABASE_URL: postgresql+asyncpg://warden:warden@db:5432/warden
     JWT_PRIVATE_KEY_PATH: /keys/jwt-private.pem
-    # print() to a pipe is block-buffered, and a container has no tty. Without this the worker's
-    # startup and spend-cap lines (the way to learn why queued tasks are not starting) reach
-    # `docker compose logs` late or never.
+    # The log handler flushes each record, so the JSON lines reach `docker compose logs` on their
+    # own; this only covers stray output (a print, a library writing to the stream), which is
+    # block-buffered on a pipe.
     PYTHONUNBUFFERED: "1"
+    # Floor of the JSON logs of api and worker. The default must be spelled out: pydantic refuses
+    # the empty string Compose would make of an unset `${VAR:-}`.
+    WARDEN_LOG_LEVEL: ${WARDEN_LOG_LEVEL:-INFO}
     # api (refuses new submissions with 429) and worker (stops claiming) must read ONE cap, so
     # it lives in the shared anchor. The default equals the Settings default: Compose turns an
     # unset `${VAR:-}` into an empty string, which pydantic rejects as an invalid number.
