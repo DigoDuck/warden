@@ -94,6 +94,28 @@ def test_an_unknown_level_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
         Settings(_env_file=None)  # type: ignore[call-arg]
 
 
+def test_an_invalid_setting_leaves_logging_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
+    # No `json_logs`: the point is a process that is not configured by this call.
+    root = logging.getLogger()
+    handlers, level, hook = root.handlers, root.level, sys.excepthook
+    before = [id(handler) for handler in handlers]
+    monkeypatch.setenv("WARDEN_LOG_LEVEL", "LOUD")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(ValidationError):
+            configure_logging()
+
+        same_handlers = [id(handler) for handler in root.handlers] == before
+        assert same_handlers
+        same_hook = sys.excepthook is hook
+        assert same_hook
+    finally:
+        root.handlers = handlers
+        root.setLevel(level)
+        sys.excepthook = hook
+        get_settings.cache_clear()
+
+
 def test_trace_and_span_ids_come_from_the_current_span(json_logs: JsonLogs) -> None:
     with tracing_support.capture_spans(), telemetry.span("probe") as handle:
         get_logger("warden.probe").info("probe.event")
