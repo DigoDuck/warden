@@ -87,16 +87,17 @@ com tracing ligado e retomada com ele desligado registra os ids do primeiro clai
 `merge_contextvars` é o primeiro processador, então linhas de biblioteca também ganham o contexto
 (a thread do exportador não herda, e fica sem). `task_id` é ligado **antes** do `create_task` do
 heartbeat, porque uma task asyncio copia o contexto na criação. O corpo inteiro de `run_once`,
-com a guarda na mesma posição, passou sem edição para `_run_once`; `run_once` agora é só o
-invólucro, que liga o `worker_id` e desliga o `task_id` ao sair. Por isso `worker.crashed` nunca
-carrega `task_id`. Rejeitado: separar só a parte depois do claim num `_run_claimed`, porque o
-disjuntor, a guarda, o contador e o `finally` dividem esse corpo.
+com a guarda na mesma posição, passou para `_run_once`; as únicas mudanças nele são as linhas de
+log e o `bind` do `task_id`. `run_once` agora é só o invólucro, que liga o `worker_id` e desliga o
+`task_id` ao sair. Por isso `worker.crashed` nunca carrega `task_id`. Rejeitado:
+separar só a parte depois do claim num `_run_claimed`, porque o disjuntor, a guarda, o contador e o `finally` dividem esse corpo.
 
 ### D6. Erros engolidos, guarda, disjuntor e o que ainda mata o worker
 
-- Os ramos que engoliam em silêncio erros de banco, de Docker e de lease agora registram WARNING
-  (o rótulo de volume estranho no janitor, DEBUG); o comportamento não muda. Os `_tightened_*`
-  continuam degradando em silêncio, de propósito.
+- Os ramos de `core/worker.py` que engoliam em silêncio erros de banco, de Docker e de lease agora
+  registram WARNING (o rótulo de volume estranho no janitor, DEBUG); o comportamento não muda. Os
+  `_tightened_*` continuam degradando em silêncio, de propósito, e `sandbox/docker.py` também
+  continua em silêncio (ver o fim dos limites).
 - **A guarda** troca o `traceback.print_exc()` por `task.crashed`. ERROR e não CRITICAL, porque o
   worker sobrevive. O rollback e o fechamento da tarefa continuam na mesma ordem (ADR-035 D6).
 - **`worker.crash_loop`** é CRITICAL porque o processo para e alguém precisa agir. Sem traceback:
@@ -207,8 +208,11 @@ JWT e chave privada PEM. Ficam de fora:
   Valor cortado antes da linha e credencial que `redact` não reconhece ficam fora dos dois testes.
 
 **Fora do escopo, como próximos passos.** O nome de modelo da resposta é gravado como veio em
-`model_calls.model` (limitado a 128 caracteres, sem redação); e as duas limpezas com
-`contextlib.suppress(Exception)` em `sandbox/docker.py::_create_sync` continuam silenciosas.
+`model_calls.model` (limitado a 128 caracteres, sem redação). Em `sandbox/docker.py`, os dois
+`contextlib.suppress(Exception)` de `_create_sync` e as chamadas com `suppress(NotFound, APIError)`
+continuam silenciosos. Para o janitor, isso quer dizer que um erro da API do Docker ao descartar um
+volume (em uso, por exemplo) é engolido dentro de `discard_workspace_volume` e nunca vira
+`worker.janitor_failed`; só erros de outros tipos, como o daemon inacessível, chegam lá.
 
 ## Consequências
 
