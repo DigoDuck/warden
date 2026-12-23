@@ -6,6 +6,8 @@ and now span attributes untouched. These pin the shapes that matter for the secr
 project handles or that an agent is likely to run into, and the text that must survive.
 """
 
+import time
+
 import pytest
 
 from tests import fake_secrets
@@ -83,6 +85,23 @@ def test_redact_replaces_a_pem_block_that_was_cut_short() -> None:
 
     assert "MIIEvQIBADAN" not in result
     assert result.startswith("cat key.pem:\n")
+
+
+@pytest.mark.parametrize("unit", ["eyJ", "eyJ-"])
+def test_redact_stays_fast_on_a_long_run_that_only_looks_like_a_jwt(unit: str) -> None:
+    """The agent chooses the text of a file it writes, and `redact` runs on the worker's event
+    loop: a pattern that goes quadratic there stalls the heartbeat until the lease is lost.
+    300 000 characters with no dot is not a JWT; a rule that rescans the whole run from every
+    `eyJ` takes tens of seconds on it, a bounded one a fraction of a second. The limit is loose
+    on purpose, it separates the two by an order of magnitude on any machine."""
+    text = (unit * 100_000)[:300_000]
+
+    start = time.perf_counter()
+    result = broker.redact(text, settings=_NOTHING_CONFIGURED)
+    elapsed = time.perf_counter() - start
+
+    assert result == text
+    assert elapsed < 3.0
 
 
 @pytest.mark.parametrize(
