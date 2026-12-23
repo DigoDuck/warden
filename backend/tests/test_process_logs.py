@@ -28,19 +28,16 @@ from typing import Any
 
 import pytest
 import structlog
-from anthropic import AsyncAnthropic
 from cryptography.hazmat.primitives import serialization
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests import fake_secrets
-from tests.anthropic_stub import AnthropicStub, message_reply
-from tests.conftest import TEST_DB
+from tests.anthropic_stub import AnthropicStub, message_reply, stub_worker_env
 from tests.logs_support import JsonLogs, event_counts, json_lines
 from warden.config import get_settings
 from warden.core import queue
 from warden.core.worker import TERMINAL_STATUSES
-from warden.db import with_database
 from warden.identity.jwt import KeyPair
 from warden.models import Task, User
 from warden.providers.base import MAX_MODEL_NAME_CHARS, ProviderError
@@ -139,7 +136,6 @@ async def test_a_planted_token_never_reaches_a_real_worker_output(
     session: AsyncSession,
     keys: KeyPair,
     tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import docker as docker_sdk
 
@@ -165,13 +161,6 @@ async def test_a_planted_token_never_reaches_a_real_worker_output(
     stub = AnthropicStub([plan, denied, finish, verdict])
 
     with stub.serve() as base_url:
-        # Safety pin, before any process starts: prove the SDK honours ANTHROPIC_BASE_URL, so
-        # no request of this test can leave the machine.
-        monkeypatch.setenv("ANTHROPIC_BASE_URL", base_url)
-        if not str(AsyncAnthropic(api_key="x").base_url).startswith(base_url):
-            pytest.fail("the SDK ignored ANTHROPIC_BASE_URL: refusing to start a worker")
-        monkeypatch.undo()
-
         user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="worker")
         session.add(user)
         await session.flush()
@@ -193,16 +182,9 @@ async def test_a_planted_token_never_reaches_a_real_worker_output(
             )
         )
         env = {
-            **os.environ,
-            "DATABASE_URL": with_database(get_settings().database_url, TEST_DB),
+            **stub_worker_env(base_url),
             "JWT_PRIVATE_KEY_PATH": str(key_path),
-            "WARDEN_PROVIDER": "anthropic",
-            "ANTHROPIC_API_KEY": fake_secrets.anthropic_key(),
-            "WARDEN_MODEL": "claude-opus-5-5",
-            "ANTHROPIC_BASE_URL": base_url,
-            "NO_PROXY": "127.0.0.1,localhost",
             "GITHUB_TOKEN": configured,
-            "GITHUB_REPO": "",
             "WARDEN_LOG_LEVEL": "DEBUG",
             # A collector that is not there, so the exporter's own error lines are in the output.
             "OTEL_EXPORTER_OTLP_ENDPOINT": f"http://127.0.0.1:{_closed_port()}",

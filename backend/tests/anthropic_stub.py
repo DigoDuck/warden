@@ -7,6 +7,7 @@ from `tests/fake_secrets.py`, never read from the environment.
 """
 
 import json
+import os
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -15,12 +16,40 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import httpx2
+import pytest
 from anthropic import AsyncAnthropic
 
 from tests import fake_secrets
+from tests.conftest import TEST_DB
+from warden.config import get_settings
+from warden.db import with_database
 
 # An echoed name with no price, on purpose (D7): it exercises the billed-model fallback.
 STUB_MODEL = "claude-opus-5-5-20261231"
+
+
+def stub_worker_env(base_url: str) -> dict[str, str]:
+    """The environment of a worker process that runs the Anthropic provider against the stub at
+    `base_url`. The caller adds the key path and the GitHub token, and whatever else is its own.
+
+    This is the one place that keeps a test worker running the Anthropic provider from reaching
+    the real API, which is why it is not copied per test: the environment cannot be had without
+    the safety pin, a proof that the SDK honours ANTHROPIC_BASE_URL, having passed first.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("ANTHROPIC_BASE_URL", base_url)
+        if not str(AsyncAnthropic(api_key="x").base_url).startswith(base_url):
+            pytest.fail("the SDK ignored ANTHROPIC_BASE_URL: refusing to start a worker")
+    return {
+        **os.environ,
+        "DATABASE_URL": with_database(get_settings().database_url, TEST_DB),
+        "WARDEN_PROVIDER": "anthropic",
+        "ANTHROPIC_API_KEY": fake_secrets.anthropic_key(),
+        "WARDEN_MODEL": "claude-opus-5-5",
+        "ANTHROPIC_BASE_URL": base_url,
+        "NO_PROXY": "127.0.0.1,localhost",
+        "GITHUB_REPO": "",
+    }
 
 
 @dataclass
