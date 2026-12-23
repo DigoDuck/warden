@@ -2,11 +2,14 @@
 
 import io
 import json
+import re
 from collections import Counter
 from typing import Any
 
 # CI runs with coverage's subprocess patch, so a child process may print these around the logs.
 _NOT_A_LOG_LINE = "Coverage.py warning"
+# The shape of this app's event names. A foreign record's `event` is its whole message.
+_EVENT_NAME = re.compile(r"[a-z_]+\.[a-z_]+")
 
 
 def json_lines(text: str) -> list[dict[str, Any]]:
@@ -35,9 +38,11 @@ def event_counts(text: str) -> dict[str, int]:
     counts: Counter[str] = Counter()
     for raw in text.splitlines():
         try:
-            counts[str(json.loads(raw)["event"])] += 1
+            event = str(json.loads(raw)["event"])
         except (ValueError, TypeError, KeyError):
             counts["<not a log line>"] += 1
+        else:
+            counts[event if _EVENT_NAME.fullmatch(event) else "<library line>"] += 1
     return dict(counts)
 
 
