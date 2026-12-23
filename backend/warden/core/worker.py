@@ -206,7 +206,7 @@ async def _beat(
         except _TRANSIENT_DB_ERRORS as exc:
             log.warning("worker.heartbeat_failed", error_type=type(exc).__name__, error=str(exc))
             # One failed beat costs one interval; the lease is several intervals long. Dying
-            # here instead would let `run_once`'s `finally` re-raise the error, skip
+            # here instead would let `_run_once`'s `finally` re-raise the error, skip
             # `sandbox.destroy()` and take `run_forever` down over a blip.
             continue
         if not alive:
@@ -227,7 +227,7 @@ async def _watch_cancel(
     is what actually ends the *task* once it notices the marker; this only makes sure a long
     `run_command`/`run_tests` already in flight does not sit there until its own timeout
     before the loop gets a turn to check anything. Cancelled the same way `_beat` is, from
-    `run_once`'s `finally`, once the task has actually finished.
+    `_run_once`'s `finally`, once the task has actually finished.
     """
     while True:
         await asyncio.sleep(CANCEL_POLL_SECONDS)
@@ -331,7 +331,7 @@ async def discard_orphaned_workspace_volumes(
     """Throw away every task-scoped workspace volume nothing will ever resume onto again.
 
     ADR-022's open item: cancelling a WAITING_APPROVAL task marks it CANCELLED with no
-    worker behind it to run `Worker.run_once`'s own `finally`, so that task's volume is
+    worker behind it to run `Worker._run_once`'s own `finally`, so that task's volume is
     never discarded there. This is the only other place that ever calls
     `discard_workspace_volume`.
 
@@ -637,7 +637,7 @@ class Worker:
     async def _fail_after_crash(self, task_id: uuid.UUID, exc: Exception) -> RunResult | None:
         """Close a task whose run crashed, in a session of its own (the run's is unusable).
         None means it could not or should not be closed because the lease is gone. Every other
-        error propagates on purpose: see the re-raise rule in `run_once`."""
+        error propagates on purpose: see the re-raise rule in `_run_once`."""
         reason = f"{INTERNAL_ERROR_REASON_PREFIX}{type(exc).__name__}; see the worker log"
         async with self._sessions() as session:
             try:
@@ -686,8 +686,10 @@ async def main() -> int:  # pragma: no cover - process entry point
         help="Policy YAML file to load instead of the default.",
     )
     args = parser.parse_args()
-    # Before anything that can fail, so a refusal or a crash from here on is a redacted JSON
-    # line. After argparse on purpose: --help and usage errors stay plain text.
+    # Before anything that can fail, so a refusal or a crash after this call is a redacted JSON
+    # line. A settings error is raised by `configure_logging()` itself, before anything is
+    # installed, and ends as pydantic's plain text. After argparse on purpose: --help and usage
+    # errors stay plain text.
     configure_logging()
 
     settings = get_settings()

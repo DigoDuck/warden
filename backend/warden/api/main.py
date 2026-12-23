@@ -13,7 +13,8 @@ from warden.telemetry import configure_logging
 
 # At import, and before anything that can fail or log: uvicorn installed its own plain-text
 # handlers before it imported this module, and this takes its lines (access lines carry query
-# strings) back into the redacted JSON pipeline, settings and key errors included.
+# strings) back into the redacted JSON pipeline, key errors included. A settings error is raised
+# by `configure_logging()` itself, before anything is installed, and ends as pydantic's plain text.
 configure_logging()
 
 _settings = get_settings()

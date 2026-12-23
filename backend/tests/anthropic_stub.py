@@ -32,9 +32,11 @@ def stub_worker_env(base_url: str) -> dict[str, str]:
     """The environment of a worker process that runs the Anthropic provider against the stub at
     `base_url`. The caller adds the key path and the GitHub token, and whatever else is its own.
 
-    This is the one place that keeps a test worker running the Anthropic provider from reaching
-    the real API, which is why it is not copied per test: the environment cannot be had without
-    the safety pin, a proof that the SDK honours ANTHROPIC_BASE_URL, having passed first.
+    This is the one place that builds the environment of a test worker that is meant to make
+    calls, to the stub, which is why it is not copied per test: that environment cannot be had
+    without the safety pin, a proof that the SDK honours ANTHROPIC_BASE_URL, having passed first.
+    The refusal tests in test_worker_startup.py also select the Anthropic provider, but cannot
+    reach a request: their database is on a closed port and their key is empty or fake.
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("ANTHROPIC_BASE_URL", base_url)

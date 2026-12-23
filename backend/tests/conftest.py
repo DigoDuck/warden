@@ -90,7 +90,11 @@ def keys() -> KeyPair:
 
 @pytest.fixture
 def json_logs() -> Iterator[JsonLogs]:
-    """The real log pipeline writing to memory, and the process-wide state put back afterwards."""
+    """The real log pipeline writing to memory, and the process-wide state put back afterwards.
+
+    pytest's own log capture is muted while this fixture is active, so `caplog` stays empty:
+    never combine the two.
+    """
     root = logging.getLogger()
     # pytest's capture handlers are per phase and pytest removes them itself: restoring the ones
     # seen at setup would leave them on the root for the rest of the session.
