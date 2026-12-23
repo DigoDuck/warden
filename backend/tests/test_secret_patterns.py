@@ -34,6 +34,34 @@ def test_redact_replaces_a_credential_by_its_shape(secret: str) -> None:
     assert result == "before [redacted] after"
 
 
+# What can sit immediately left of a credential by the time the text reaches `redact`. An
+# escape is the literal characters a `repr` or a URL encoder wrote, so "\\n" is a backslash and
+# an `n`, not a newline: every one of these ends in a letter or a digit, which is what a
+# word-boundary guard mistakes for the middle of a word.
+_ESCAPES = {
+    "repr newline": "\\n",
+    "repr tab": "\\t",
+    "repr hex escape": "\\x1b",
+    "repr unicode escape": "\\u003d",
+    "percent-encoded space": "%20",
+    "percent-encoded equals": "%3D",
+    "ansi colour reset": "\x1b[0m",
+    "ansi colour with parameters": "\x1b[1;31m",
+}
+_GLUED = {"underscore": "TOKEN_", "letter": "x", "digit": "7"}
+
+
+@pytest.mark.parametrize("secret", _SHAPES.values(), ids=_SHAPES.keys())
+@pytest.mark.parametrize("left", (_ESCAPES | _GLUED).values(), ids=(_ESCAPES | _GLUED).keys())
+def test_redact_finds_a_distinctive_shape_whatever_sits_left_of_it(left: str, secret: str) -> None:
+    """A stack trace quotes a message with `%r`, uvicorn logs a query string as it arrived, a
+    tool colours its output: none of that may hide a token. These prefixes do not occur in
+    ordinary text, so nothing about the left neighbour is needed to recognise them."""
+    result = broker.redact(f"before{left}{secret} after", settings=_NOTHING_CONFIGURED)
+
+    assert result == f"before{left}[redacted] after"
+
+
 def test_redact_replaces_a_pem_block_that_was_cut_short() -> None:
     """Output is truncated before it is stored, so the END line is often missing. Leaving the
     body because the footer is gone would defeat the detector on exactly the long outputs."""
