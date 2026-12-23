@@ -88,7 +88,7 @@ def test_an_unknown_level_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WARDEN_LOG_LEVEL", "LOUD")
 
     with pytest.raises(ValidationError):
-        Settings(_env_file=None)
+        Settings(_env_file=None)  # type: ignore[call-arg]
 
 
 def test_trace_and_span_ids_come_from_the_current_span(json_logs: JsonLogs) -> None:
