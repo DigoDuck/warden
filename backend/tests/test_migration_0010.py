@@ -175,9 +175,7 @@ async def test_a_migration_in_this_process_keeps_the_log_pipeline(
 
     logging.getLogger("warden.providers.pricing").warning("token %s", planted)
 
-    lines = [
-        line for line in json_logs.lines() if line.get("logger") == "warden.providers.pricing"
-    ]
+    lines = [line for line in json_logs.lines() if line.get("logger") == "warden.providers.pricing"]
     count = len(lines)
     assert count == 1
     redacted = lines[0]["event"] == "token [redacted]"
