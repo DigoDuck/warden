@@ -192,7 +192,8 @@ JWT e chave privada PEM. Ficam de fora:
   exercita isto: no nome ecoado, cada valor vem depois de um espaço ou no começo do nome. Próximo
   passo: afrouxar a borda esquerda de `SECRET_PATTERNS` em `identity/broker.py`, com testes para
   os prefixos `\n`, `\t` e `%XX`. **Atualização:** feito na ADR-037, que fecha este item para
-  todas as formas e deixa só a chave `sk-` sem `ant-` colada a uma letra ou a um dígito;
+  todas as formas e deixa só a chave `sk-` fora da forma completa da Anthropic colada a uma letra
+  ou a um dígito;
 - conteúdo sensível que não é credencial.
 
 **Outros limites.**
