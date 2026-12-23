@@ -17,7 +17,6 @@ import os
 import pathlib
 import signal
 import socket
-import sys
 import uuid
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
@@ -53,7 +52,7 @@ from warden.sandbox.docker import (
     discard_workspace_volume,
     list_task_ids_with_workspace_volumes,
 )
-from warden.telemetry import get_logger
+from warden.telemetry import configure_logging, get_logger
 from warden.tools.registry import ToolRegistry
 from warden.tools.sandboxed import build_publish_registry, build_registry
 from warden.verify.reviewer import ProviderReviewer, Reviewer
@@ -685,6 +684,9 @@ async def main() -> int:  # pragma: no cover - process entry point
         help="Policy YAML file to load instead of the default.",
     )
     args = parser.parse_args()
+    # Before anything that can fail, so a refusal or a crash from here on is a redacted JSON
+    # line. After argparse on purpose: --help and usage errors stay plain text.
+    configure_logging()
 
     settings = get_settings()
     # Provider checks come BEFORE load_keys, the tracing setup and the database: a paid worker
@@ -692,10 +694,12 @@ async def main() -> int:  # pragma: no cover - process entry point
     # with a real provider so a stray flag (or a test that passes it) can never start a worker
     # that spends money while believing it replays a script.
     if args.script is not None and settings.warden_provider != "fake":
-        raise SystemExit(
-            "--script replays a FakeProvider script and needs WARDEN_PROVIDER=fake "
-            f"(got {settings.warden_provider})"
+        log.error(
+            "worker.config_invalid",
+            error="--script replays a FakeProvider script and needs WARDEN_PROVIDER=fake "
+            f"(got {settings.warden_provider})",
         )
+        return 1
     try:
         # resume_aware: every claim gets a fresh provider, and a resumed task (after an
         # approval or a crash) must continue the script, not replay it from step 0.
@@ -703,7 +707,8 @@ async def main() -> int:  # pragma: no cover - process entry point
             settings, fake_script=args.script or DEMO_SCRIPT, resume_aware=True
         )
     except ProviderConfigError as exc:
-        raise SystemExit(str(exc)) from None
+        log.error("worker.config_invalid", error=str(exc))
+        return 1
     # Fails fast with `identity.jwt.load_keys`'s own "run make keys" message when no key has
     # been generated yet: a worker cannot run a single task without one to sign per-call
     # agent tokens with (ADR-025), so finding out at the first claim, mid-run, would be worse
@@ -723,20 +728,20 @@ async def main() -> int:  # pragma: no cover - process entry point
         keys,
         daily_spend_cap_usd=settings.warden_daily_spend_cap_usd,
     )
+    # For the lines outside `run_once`: startup, the janitor, a crash and the shutdown.
+    structlog.contextvars.bind_contextvars(worker_id=worker.id)
 
     loop = asyncio.get_running_loop()
     for signame in ("SIGINT", "SIGTERM"):
         with contextlib.suppress(AttributeError, NotImplementedError):
             loop.add_signal_handler(getattr(signal, signame), worker.stop)
 
-    provider_note = (
-        "fake"
-        if settings.warden_provider == "fake"
-        else f"{settings.warden_provider} model={settings.warden_model}"
-    )
-    print(
-        f"worker {worker.id} waiting for tasks (provider={provider_note}, "
-        f"spend cap US$ {settings.warden_daily_spend_cap_usd} per 24 h)"
+    model = {"model": settings.warden_model} if settings.warden_provider == "anthropic" else {}
+    log.info(
+        "worker.started",
+        provider=settings.warden_provider,
+        spend_cap_usd=str(settings.warden_daily_spend_cap_usd),
+        **model,
     )
     exit_code = 0
     try:
@@ -744,9 +749,18 @@ async def main() -> int:  # pragma: no cover - process entry point
     except KeyboardInterrupt:
         worker.stop()
     except CrashLoop as exc:
-        print(f"worker {worker.id}: {exc}", file=sys.stderr)
+        # No traceback: each of the crashes already logged its own `task.crashed`.
+        log.critical(
+            "worker.crash_loop", consecutive_crashes=MAX_CONSECUTIVE_CRASHES, error=str(exc)
+        )
         exit_code = 1
-    print("worker stopped")
+    except Exception as exc:
+        # Must stay AFTER `CrashLoop`, itself a RuntimeError. What escaped the guard still
+        # ends the process with code 1, but goes through the shutdown below, so the spans
+        # are flushed.
+        log.critical("worker.crashed", error_type=type(exc).__name__, exc_info=True)
+        exit_code = 1
+    log.info("worker.stopped")
     # The same shutdown on the way out of a trip: the spans of the crashed tasks are exactly
     # the ones worth flushing.
     await engine.dispose()
