@@ -55,15 +55,17 @@ _MIN_REDACTABLE_LENGTH = 8
 # by plain concatenation, or behind an escape syntax missing here, still passes (ADR-037).
 _NOT_MID_WORD = (
     r"(?:(?<![A-Za-z0-9])"  # start of text, space, punctuation
-    # The one-letter escapes a producer really writes: \n \r \t (repr and JSON), \b \f (JSON).
-    # Not \a or \v: nothing writes them, and `C:\repos\ask-...` is an ordinary Windows path.
+    # The one-letter escapes repr and JSON write: \n \r \t (both), \b \f (JSON). Not \a or \v:
+    # neither writes them, and `C:\repos\ask-...` is an ordinary Windows path.
     r"|(?<=\\[bfnrt])"
     r"|(?<=\\x[0-9A-Fa-f]{2})"  # \x1b
     r"|(?<=\\u[0-9A-Fa-f]{4})"  # \u003d
     r"|(?<=%[0-9A-Fa-f]{2})"  # percent-encoding in a URL: %20, %3D
-    # The end of an ANSI sequence: the `m` of a colour (ESC[m, ESC[0m, ESC[1;31m) and the `K`
-    # that GNU `grep --color` writes after every colour change (ESC[K).
-    r"|(?<=[\[0-9][mK]))"
+    # The end of an ANSI sequence: the `m` of a colour (ESC[m, ESC[0m, ESC[1;31m), and the
+    # ESC[K that GNU `grep --color` writes after every colour change. `K` only after `[`:
+    # grep never puts a digit there, and `4K` is a screen size.
+    r"|(?<=[\[0-9]m)"
+    r"|(?<=\[K))"
 )
 
 # Each pattern is anchored on a distinctive prefix plus a minimum length, so ordinary words and
@@ -92,12 +94,13 @@ SECRET_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         # AWS access key id: fixed prefix, then exactly 16 upper-case alphanumerics.
         r"(?:AKIA|ASIA)[0-9A-Z]{16}\b",
         # A JWT: header and payload are base64url JSON, which always starts with `eyJ` ("{\"").
-        # The only rule that needs something AFTER a long run (the dot), so the only one that
-        # can go quadratic: on text with no dot, every `eyJ` would rescan to the end of the
-        # run. The header is capped (4096 characters: room for one embedded certificate, not
-        # for a chain) so each attempt is bounded, and both runs are possessive (`+` after the
-        # braces): a dot is not in the class, so backing off inside a run can never find one.
-        r"eyJ[A-Za-z0-9_-]{10,4096}+\.eyJ[A-Za-z0-9_-]{10,}+\.[A-Za-z0-9_-]{8,}",
+        # The only rule whose prefix can repeat inside its own run while something is still
+        # required after the run (the dot), so the only one that can go quadratic: on text with
+        # no dot, every `eyJ` would rescan to the end of the run. The header is capped (8192
+        # characters: room for one embedded certificate, not for a long chain) so each attempt
+        # is bounded, and both runs are possessive (`+` after the braces): a dot is not in the
+        # class, so backing off inside a run can never find one.
+        r"eyJ[A-Za-z0-9_-]{10,8192}+\.eyJ[A-Za-z0-9_-]{10,}+\.[A-Za-z0-9_-]{8,}",
         # A PEM private key, up to its END line or, when the text was truncated before it
         # (stored output is capped), to the end of the string: a cut footer must not save the body.
         r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
