@@ -89,8 +89,9 @@ com tracing ligado e retomada com ele desligado registra os ids do primeiro clai
 heartbeat, porque uma task asyncio copia o contexto na criação. O corpo inteiro de `run_once`,
 com a guarda na mesma posição, passou para `_run_once`; as únicas mudanças nele são as linhas de
 log e o `bind` do `task_id`. `run_once` agora é só o invólucro, que liga o `worker_id` e desliga o
-`task_id` ao sair. Por isso `worker.crashed` nunca carrega `task_id`. Rejeitado:
-separar só a parte depois do claim num `_run_claimed`, porque o disjuntor, a guarda, o contador e o `finally` dividem esse corpo.
+`task_id` ao sair. Por isso `worker.crashed` nunca carrega `task_id`. Rejeitado: separar só a
+parte depois do claim num `_run_claimed`, porque o disjuntor, a guarda, o contador e o `finally`
+dividem esse corpo.
 
 ### D6. Erros engolidos, guarda, disjuntor e o que ainda mata o worker
 
@@ -183,7 +184,14 @@ JWT e chave privada PEM. Ficam de fora:
 - a senha do Postgres em `DATABASE_URL` e credenciais sem prefixo reconhecível;
 - um token cortado abaixo do mínimo do padrão antes de chegar à linha (o `ProviderError` corta o
   `detail` em 300 caracteres antes de qualquer redação);
-- um token colado a um caractere de palavra anterior;
+- um token colado a um caractere de palavra anterior, e o nosso próprio código cria essa situação
+  de duas formas. Um escape de `repr`/`%r` logo antes do token (`\n` ou `\t` viram dois
+  caracteres, e a letra encosta nele), e a codificação percentual numa URL (`%20`, `%3D`), que o
+  uvicorn registra como chegou. Os tokens configurados no próprio control plane (`GITHUB_TOKEN`,
+  `ANTHROPIC_API_KEY`) continuam pegos, porque são comparados por valor. O vetor da prova não
+  exercita isto: no nome ecoado, cada valor vem depois de um espaço ou no começo do nome. Próximo
+  passo: afrouxar a borda esquerda de `SECRET_PATTERNS` em `identity/broker.py`, com testes para
+  os prefixos `\n`, `\t` e `%XX`;
 - conteúdo sensível que não é credencial.
 
 **Outros limites.**
@@ -193,7 +201,9 @@ JWT e chave privada PEM. Ficam de fora:
 - **Ainda saem em texto puro:** erro de uso do `argparse`; erro de import; erro de configuração do
   pydantic, inclusive um `WARDEN_LOG_LEVEL` inválido, porque `configure_logging()` lê as settings
   antes de instalar os hooks; o processo pai do `make api` com `--reload`, que não importa a
-  aplicação; o comando `alembic`; e a mensagem de recusa (`SystemExit`) de um CLI.
+  aplicação; o comando `alembic`; a mensagem de recusa (`SystemExit`) de um CLI; um `warnings` do
+  Python emitido durante o import dos módulos, antes de `configure_logging()`; e um erro fatal do
+  interpretador.
 - `api/user_token.py`, `identity/generate_keys.py` e `api/openapi_export.py` não configuram o log:
   um erro não tratado neles sai como traceback em texto puro, sem redação. O `user_token` abre o
   banco.
