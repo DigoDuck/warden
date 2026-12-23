@@ -360,3 +360,31 @@ def test_python_warnings_are_logged_as_json(json_logs: JsonLogs) -> None:
     assert (line["level"], line["logger"]) == ("warning", "py.warnings")
     reported = "deprecated [redacted]" in line["event"]
     assert reported
+
+
+def test_an_unraisable_exception_is_logged_as_json(
+    json_logs: JsonLogs, capfd: pytest.CaptureFixture[str]
+) -> None:
+    secret = fake_secrets.github_pat()
+    configure_logging(level="DEBUG", stream=json_logs.buffer)
+    # Checked before anything dies: any other hook would report the value outside the pipeline.
+    installed = getattr(sys.unraisablehook, "__module__", None) == "warden.telemetry.logs"
+    assert installed
+
+    class Dies:
+        def __del__(self) -> None:
+            raise RuntimeError(f"finaliser failed {secret}")
+
+    dying = Dies()
+    del dying  # the last reference: CPython finalises here and calls the hook itself
+
+    captured = capfd.readouterr()
+    _assert_absent(json_logs.text + captured.out + captured.err, secret)
+    line = _only_line(json_logs)
+    fields = (line["event"], line["level"], line["error_type"])
+    expected = fields == ("process.unraisable_exception", "error", "RuntimeError")
+    assert expected
+    traced = ["RuntimeError" in line["exception"], "[redacted]" in line["exception"]]
+    assert traced == [True, True]
+    located = "where" in line
+    assert located
