@@ -46,39 +46,47 @@ distintivo: `task-ant-design-table-migration` é um nome de branch plausível. O
 
 ### D2. `sk-` sozinho: a guarda fica e passa a reconhecer escapes
 
-O alfabeto do corpo dessa regra inclui o hífen. Por isso qualquer nome em kebab-case com uma
-palavra terminada em `sk` é `sk-` seguido de vinte caracteres válidos: `task-<uuid>`,
-`disk-usage-statistics-...`, `flask-sqlalchemy-...`. Sem guarda, seriam redigidos pela metade.
+O alfabeto do corpo dessa regra inclui o hífen. Por isso um nome em kebab-case com uma palavra
+terminada em `sk`, se for longo o bastante, é `sk-` seguido de vinte caracteres válidos:
+`task-<uuid>`, `disk-usage-statistics-...`, `flask-sqlalchemy-...`. Sem guarda, seriam redigidos
+pela metade.
 
 A guarda continua dizendo "não estou no meio de uma palavra". O que muda é que ela aceita também
 o fim de uma sequência de escape:
 
 - `\` mais uma letra de `bfnrt`. São os escapes de uma letra que `repr` (`\n`, `\r`, `\t`) e JSON
-  (os mesmos, mais `\b` e `\f`) escrevem. `\a` e `\v` ficam de fora: nada os escreve, e
-  `C:\repos\ask-...` é um caminho comum no Windows;
+  (os mesmos, mais `\b` e `\f`) escrevem. `\a` e `\v` ficam de fora: nem `repr` nem JSON os
+  escrevem, e `C:\repos\ask-...` é um caminho comum no Windows;
 - `\xHH`, `\uHHHH` e `%HH`;
-- o `m` ou o `K` que fecha uma sequência ANSI, precedido de `[` ou de um dígito. O `K` é o que o
-  `grep --color` do GNU escreve depois de cada troca de cor.
+- o `m` que fecha um código de cor ANSI, precedido de `[` ou de um dígito;
+- o `ESC[K` que o `grep --color` do GNU escreve depois de cada troca de cor. O `K` só vale
+  depois de `[`: o grep nunca põe um dígito ali, e `4K` é um tamanho de tela.
 
-São um lookbehind negativo, o original, e cinco positivos, um por sintaxe, porque o `re` do Python
+São um lookbehind negativo, o original, e seis positivos, um por sintaxe, porque o `re` do Python
 só aceita largura fixa dentro de cada lookbehind.
 
 ### D3. A regra do JWT tem teto e não volta atrás
 
-O `\b` da regra do JWT escondia um segundo defeito. Ela é a única que exige algo depois de uma
-sequência longa (o ponto). Em texto sem ponto, cada `eyJ` recomeça a varredura até o fim da
-sequência, e o tempo cresce com o quadrado do tamanho. Com `\b` isso já acontecia em `eyJ-`
-repetido; sem `\b`, passou a acontecer também em `eyJ` repetido. Medido em 300 000 caracteres,
-antes do teto: 21,3 s para `eyJ` e 15,9 s para `eyJ-`.
+O `\b` da regra do JWT escondia um segundo defeito. Ela é a única em que o prefixo pode se repetir
+dentro da própria sequência enquanto algo ainda é exigido depois dela (o ponto). Em texto sem
+ponto, cada `eyJ` recomeça a varredura até o fim da sequência, e o tempo cresce com o quadrado do
+tamanho. Com `\b` isso já acontecia em `eyJ-` repetido; sem `\b`, passou a acontecer também em
+`eyJ` repetido. Medido em 300 000 caracteres, antes do teto: 21,3 s para `eyJ` e 15,9 s para
+`eyJ-`.
 
 O texto é do agente (o conteúdo de um arquivo que ele escreve passa por `redact`), e `redact` roda
 no laço de eventos do worker: enquanto ela não volta, o heartbeat não bate.
 
-A correção tem duas partes. O cabeçalho tem teto de 4096 caracteres, o que limita cada tentativa.
+A correção tem duas partes. O cabeçalho tem teto de 8192 caracteres, o que limita cada tentativa.
 E as duas sequências são possessivas: o ponto não pertence à classe de caracteres, então recuar
-dentro da sequência nunca o encontraria. Medido depois: 0,36 s e 0,32 s nos mesmos 300 000
-caracteres, 1,22 s em 1 MB, e 2,60 s no pior caso que construímos (um cabeçalho cheio, um ponto e
-1 MB sem o segundo ponto).
+dentro da sequência nunca o encontraria. Medido depois: 0,80 s e 0,60 s nos mesmos 300 000
+caracteres, 2,52 s e 1,96 s em 1 MB, e 4,92 s no pior caso que construímos (um cabeçalho cheio,
+um ponto e 1 MB sem o segundo ponto). O tempo agora cresce em linha reta com o tamanho, e a
+inclinação é o teto.
+
+O teto é uma troca. A primeira versão usava 4096, e um cabeçalho com um certificado embutido
+(`x5c`) pode passar disso. Com 8192 cabe um certificado, não uma cadeia longa. Dobrar o teto dobra
+o pior tempo.
 
 ### D4. O resto não muda
 
@@ -92,15 +100,17 @@ assinatura de `redact` ficam como estavam.
   - `laughs_` seguido de 30 alfanuméricos vira `lau[redacted]`, e `EURASIA0123456789ABCDEF` vira
     `EUR[redacted]`;
   - `50%desk-booking-...` vira `50%de[redacted]`, porque `%de` parece codificação percentual;
-  - `25msk-region-...` vira `25m[redacted]`, porque `5m` parece o fim de um código de cor.
-- **Falso positivo no próprio repo.** Medido uma vez, em 2026-12-23, fora da suíte: nos 309
-  arquivos de texto versionados, as regras novas não casam nenhum trecho fora do que as antigas
-  já casavam.
-- **Tempo em texto comum.** Medido uma vez sobre 1 MB de texto do repo: 73,5 ms com as regras
-  antigas, 74,5 ms com as novas. A diferença está dentro do ruído da medida.
-- **Testes.** Medido uma vez, fora da suíte: dezesseis mutações de uma regra por vez (tirar uma
-  alternativa da guarda, baixar um mínimo, devolver um `\b`) quebram, cada uma, pelo menos um caso
-  de `tests/test_secret_patterns.py`.
+  - `25msk-region-...` vira `25m[redacted]`, porque `5m` parece o fim de um código de cor;
+  - `task-ant-v10-upgrade-of-every-dashboard-table` vira `ta[redacted]`, porque `v10-` parece
+    tipo e versão de uma chave Anthropic.
+- **Falso positivo no próprio repo.** Medido uma vez, em 2026-12-23, fora da suíte: nos arquivos
+  de texto versionados (309, sem contar `.env.example`), o único trecho que as regras novas casam
+  fora do que as antigas já casavam é o exemplo `EURASIA...` desta própria ADR.
+- **Tempo em texto comum.** Medido uma vez sobre 1 MB de texto do repo: 67,3 ms com as regras
+  antigas, 77,4 ms com as novas. Quase todo o tempo é da regra `sk-`, a única com guarda.
+- **Testes.** Medido uma vez, fora da suíte: de 22 mutações de uma regra por vez (tirar uma
+  alternativa da guarda, baixar um mínimo, baixar o teto, devolver um `\b`), 21 quebram pelo
+  menos um caso de `tests/test_secret_patterns.py`. A que passa é devolver `\v` à lista de D2.
 
 ## Alternativas consideradas
 
@@ -119,9 +129,11 @@ assinatura de `redact` ficam como estavam.
 - Uma chave `sk-` fora da forma completa da Anthropic, colada a uma letra ou a um dígito por
   concatenação simples (`xsk-...`) ou depois de uma sintaxe fora da lista de D2: `\U` com oito
   dígitos, octal como `\033`, codificação percentual dupla (`%2520`), outras sequências ANSI
-  (`ESC[2J`). A lista de D2 é uma lista de casos, e é a metade mais fraca do redator.
-- Um JWT com cabeçalho acima de 4096 caracteres, por exemplo com uma cadeia de certificados
-  embutida.
+  (`ESC[2J`), e `\a` ou `\v`, que o `printf %q` do bash escreve. A lista de D2 é uma lista de
+  casos, e é a metade mais fraca do redator.
+- Um JWT com cabeçalho acima de 8192 caracteres, por exemplo com uma cadeia longa de certificados
+  embutida. É uma regressão: a regra antiga, sem teto, reconhecia esse token quando havia uma
+  fronteira de palavra à esquerda dele.
 - Um token partido ao meio por um código de cor (o `grep --color` realça o trecho casado) ou
   codificado em base64 ou hex: o corpo deixa de ter a forma.
 - A chave secreta da AWS, que não tem prefixo. Só o id (`AKIA`/`ASIA`) é reconhecido.
