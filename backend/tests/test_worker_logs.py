@@ -1,35 +1,44 @@
 """What the worker writes to the log: task lifecycle, and the errors it survives.
 
 The database outages are real: an engine pointed at a loopback port nobody listens on. No
-Docker here; the guard's own line is asserted in test_worker_guard.py.
+Docker here; the guard's own line is asserted in test_worker_guard.py. The last test starts a
+real worker process whose Docker daemon is a closed port.
 """
 
 import asyncio
 import contextlib
+import os
 import pathlib
 import socket
+import subprocess
+import sys
 import uuid
 from collections.abc import AsyncIterator, Coroutine
 from typing import Any, cast
 
 import pytest
 import structlog
-from sqlalchemy import text
+from cryptography.hazmat.primitives import serialization
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from tests.conftest import TEST_DB
 from tests.fake_tools import FakeWorkspace
-from tests.logs_support import JsonLogs
+from tests.logs_support import JsonLogs, event_counts, json_lines
 from tests.test_loop import _OpenPrCounter, _registry_with_open_pr, _require_approval_policy
 from tests.tracing_support import capture_spans
+from warden.config import get_settings
 from warden.core import queue
 from warden.core.worker import Worker, _beat, _watch_cancel, run_claimed_task
-from warden.db import make_engine, make_session_factory
+from warden.db import make_engine, make_session_factory, with_database
 from warden.identity.jwt import KeyPair
 from warden.models import Task, User
 from warden.policy.engine import Effect, Policy, Rule
 from warden.providers.base import ToolCall as ProviderToolCall
 from warden.providers.fake import FakeProvider, ScriptStep
 from warden.sandbox.docker import Sandbox
+
+BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
@@ -255,3 +264,85 @@ async def test_a_parked_task_logs_paused_not_finished(
         and "reason" in paused[0]
     )
     assert fields_ok
+
+
+async def test_a_crash_outside_the_guard_is_logged_and_exits_1(
+    session: AsyncSession, keys: KeyPair, tmp_path: pathlib.Path
+) -> None:
+    # A real worker whose Docker daemon is a closed port: the janitor survives it, then
+    # `Sandbox.create` raises after the claim, where no guard catches.
+    user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="worker")
+    session.add(user)
+    await session.flush()
+    queued = await queue.enqueue(
+        session, user_id=user.id, spec="no docker probe", idempotency_key=str(uuid.uuid4())
+    )
+    await session.commit()
+    task_id = queued.id
+
+    key_path = tmp_path / "jwt-private.pem"
+    key_path.write_bytes(
+        keys.private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+    )
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        docker_port = sock.getsockname()[1]
+    env = {
+        **os.environ,
+        "DOCKER_HOST": f"tcp://127.0.0.1:{docker_port}",
+        "DATABASE_URL": with_database(get_settings().database_url, TEST_DB),
+        "JWT_PRIVATE_KEY_PATH": str(key_path),
+        "WARDEN_PROVIDER": "fake",
+        "ANTHROPIC_API_KEY": "",
+        "GITHUB_TOKEN": "",
+        "GITHUB_REPO": "",
+    }
+    log_path = tmp_path / "worker.log"
+    with log_path.open("wb") as log_file:  # a file: nobody drains a pipe here
+        proc = subprocess.Popen(  # noqa: ASYNC220
+            [sys.executable, "-m", "warden.core.worker"],
+            cwd=str(BACKEND_DIR),
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                await asyncio.to_thread(proc.wait, 60)
+            code = proc.poll()  # before any kill: a killed process also exits 1 on Windows
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=15)
+
+    output = log_path.read_text(encoding="utf-8", errors="replace")
+    assert code == 1, f"exit code {code}: {event_counts(output)}"
+    lines = json_lines(output)
+    by_event: dict[str, list[dict[str, Any]]] = {}
+    for line in lines:
+        by_event.setdefault(line["event"], []).append(line)
+    counted = tuple(
+        len(by_event.get(event, []))
+        for event in ("worker.janitor_failed", "worker.crashed", "worker.stopped", "task.crashed")
+    )
+    assert counted == (1, 1, 1, 0), event_counts(output)
+    janitor_stage = by_event["worker.janitor_failed"][0].get("stage")
+    assert janitor_stage == "list_volumes"
+    crash = by_event["worker.crashed"][0]
+    crash_ok = (
+        crash["level"] == "critical"
+        and crash.get("error_type") == "DockerException"
+        and bool(crash.get("exception"))
+        and bool(crash.get("worker_id"))
+        and "task_id" not in crash
+    )
+    assert crash_ok
+    order = [line["event"] for line in lines if line["event"].startswith("worker.")]
+    assert order[-2:] == ["worker.crashed", "worker.stopped"]
+    # The limit ADR-035 accepts, pinned: nothing closes the task, its lease has to expire.
+    status = await session.scalar(select(Task.status).where(Task.id == task_id))
+    assert status == "RUNNING"

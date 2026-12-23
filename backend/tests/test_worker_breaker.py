@@ -15,6 +15,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -22,6 +23,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.conftest import TEST_DB
+from tests.logs_support import event_counts, json_lines
 from warden.config import get_settings
 from warden.core import events, queue
 from warden.core.loop import INTERNAL_ERROR_REASON_PREFIX
@@ -245,7 +247,7 @@ async def test_a_real_worker_exits_non_zero_after_three_crashes_and_leaves_the_r
         "GITHUB_REPO": "",
     }
     # Output to a file, never a pipe nobody reads: a pipe holds 4096 bytes on Windows and the
-    # process would block while printing the third traceback.
+    # process would block while writing the third traceback.
     log_path = tmp_path / "worker.log"
     log_file = log_path.open("wb")
     proc = subprocess.Popen(  # noqa: ASYNC220
@@ -282,15 +284,16 @@ async def test_a_real_worker_exits_non_zero_after_three_crashes_and_leaves_the_r
         log_file.close()
         output = log_path.read_text(encoding="utf-8", errors="replace")
 
-        assert exited_by_itself, f"the worker did not exit on its own:\n{output}"
-        assert proc.returncode == 1, f"exit code {proc.returncode}:\n{output}"
+        seen = event_counts(output)
+        assert exited_by_itself, f"the worker did not exit on its own: {seen}"
+        assert proc.returncode == 1, f"exit code {proc.returncode}: {seen}"
 
         session.expire_all()
         tasks = {t.id: t for t in (await session.scalars(select(Task))).all()}
         failed = [t for t in tasks.values() if t.status == "FAILED"]
         queued_tasks = [t for t in tasks.values() if t.status == "QUEUED"]
-        assert len(failed) == 3, output
-        assert len(queued_tasks) == 2, output
+        assert len(failed) == 3, seen
+        assert len(queued_tasks) == 2, seen
         finished = [
             next(e for e in await events.read_events(session, t.id) if e.type == "task.finished")
             for t in failed
@@ -299,14 +302,42 @@ async def test_a_real_worker_exits_non_zero_after_three_crashes_and_leaves_the_r
         assert len({t.claimed_by for t in failed}) == 1
         assert all(t.claimed_by is None for t in queued_tasks)
 
-        # The handled exit, not an uncaught CrashLoop: `main()` prints this exact line and then
-        # "worker stopped". An exception escaping `asyncio.run` would also exit 1 and also print
-        # the message, but inside a fourth traceback and without either of these two strings.
-        assert f"worker {failed[0].claimed_by}: the last 3 runs in a row crashed" in output
-        assert "not claiming any more tasks" in output
-        assert "worker stopped" in output
-        assert output.count("Traceback (most recent call last)") == 3
-        assert output.count("ScriptExhausted") >= 3
+        # The handled exit, not an uncaught CrashLoop: `main()` logs `worker.crash_loop` and
+        # then `worker.stopped`. An exception escaping `asyncio.run` would also exit 1, but as
+        # `process.uncaught_exception` (or `worker.crashed`) and with neither of those two.
+        lines = json_lines(output)
+        by_event: dict[str, list[dict[str, Any]]] = {}
+        for line in lines:
+            by_event.setdefault(line["event"], []).append(line)
+        counted = tuple(
+            len(by_event.get(event, []))
+            for event in (
+                "worker.crash_loop",
+                "task.crashed",
+                "worker.crashed",
+                "process.uncaught_exception",
+            )
+        )
+        assert counted == (1, 3, 0, 0), seen
+        trip = by_event["worker.crash_loop"][0]
+        trip_ok = (
+            trip["level"] == "critical"
+            and trip.get("worker_id") == failed[0].claimed_by
+            and trip.get("consecutive_crashes") == 3
+            and "the last 3 runs in a row crashed" in trip.get("error", "")
+            and "not claiming any more tasks" in trip.get("error", "")
+            and "exception" not in trip
+        )
+        assert trip_ok
+        crashes = by_event["task.crashed"]
+        same_tasks = sorted(c.get("task_id", "") for c in crashes) == sorted(
+            str(t.id) for t in failed
+        )
+        assert same_tasks
+        with_cause = sum("ScriptExhausted" in c.get("exception", "") for c in crashes)
+        assert with_cause == 3
+        last_worker_event = [e["event"] for e in lines if e["event"].startswith("worker.")][-1]
+        assert last_worker_event == "worker.stopped"
         for task_id in task_ids:
             assert _containers_for(task_id) == []
     finally:

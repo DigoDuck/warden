@@ -2,6 +2,7 @@
 
 import io
 import json
+from collections import Counter
 from typing import Any
 
 # CI runs with coverage's subprocess patch, so a child process may print these around the logs.
@@ -26,6 +27,18 @@ def json_lines(text: str) -> list[dict[str, Any]]:
             raise AssertionError(f"line {number} is not a JSON log line")
         lines.append(parsed)
     return lines
+
+
+def event_counts(text: str) -> dict[str, int]:
+    """How many lines of each event `text` holds, for a failure message that shows no log text."""
+    __tracebackhide__ = True
+    counts: Counter[str] = Counter()
+    for raw in text.splitlines():
+        try:
+            counts[str(json.loads(raw)["event"])] += 1
+        except (ValueError, TypeError, KeyError):
+            counts["<not a log line>"] += 1
+    return dict(counts)
 
 
 class JsonLogs:
