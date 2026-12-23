@@ -98,7 +98,7 @@ def json_logs() -> Iterator[JsonLogs]:
     level = root.level
     uvicorn = [logging.getLogger(n) for n in ("uvicorn", "uvicorn.error", "uvicorn.access")]
     uvicorn_state = [(logger, logger.handlers[:], logger.propagate) for logger in uvicorn]
-    hooks = sys.excepthook, threading.excepthook
+    hooks = sys.excepthook, threading.excepthook, sys.unraisablehook
 
     buffer = io.StringIO()
     configure_logging(level="DEBUG", stream=buffer)
@@ -114,7 +114,7 @@ def json_logs() -> Iterator[JsonLogs]:
         root.setLevel(level)
         for logger, own, propagate in uvicorn_state:
             logger.handlers, logger.propagate = own, propagate
-        sys.excepthook, threading.excepthook = hooks
+        sys.excepthook, threading.excepthook, sys.unraisablehook = hooks
         logging.captureWarnings(False)
 
 

@@ -7,6 +7,7 @@ Imports `identity.broker` for `redact`, as `tracing.py` does, so `identity/` and
 never import `warden.telemetry`.
 """
 
+import contextlib
 import json
 import logging
 import sys
@@ -168,6 +169,23 @@ def _log_uncaught_in_thread(args: threading.ExceptHookArgs) -> None:
     _log_uncaught(args.exc_type, args.exc_value, args.exc_traceback)
 
 
+def _log_unraisable(unraisable: "sys.UnraisableHookArgs") -> None:
+    # An exception raised in a `__del__` or a finaliser has no caller. Python's default hook
+    # prints its traceback to stderr as plain text: unredacted, outside the pipeline. The
+    # interpreter calls this where a second exception is lost or fatal, so nothing escapes.
+    with contextlib.suppress(BaseException):
+        try:
+            culprit = repr(unraisable.object)
+        except Exception:
+            culprit = "<unprintable object>"
+        get_logger("warden").error(
+            "process.unraisable_exception",
+            error_type=unraisable.exc_type.__name__,
+            where=f"{unraisable.err_msg or 'Exception ignored in'}: {culprit}",
+            exc_info=(unraisable.exc_type, unraisable.exc_value, unraisable.exc_traceback),
+        )
+
+
 def _capture_warnings() -> None:
     # `logging` remembers that it captures in a module global and does nothing while that is set,
     # even if a `catch_warnings` block has since put `warnings.showwarning` back. Reset it first,
@@ -203,6 +221,7 @@ def configure_logging(level: str | None = None, *, stream: TextIO | None = None)
     _capture_warnings()
     sys.excepthook = _log_uncaught
     threading.excepthook = _log_uncaught_in_thread
+    sys.unraisablehook = _log_unraisable
 
 
 def is_configured() -> bool:
