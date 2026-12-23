@@ -46,6 +46,22 @@ _MIN_REDACTABLE_LENGTH = 8
 # first line stays: nothing the model sees contains a credential in the first place (ADR-006),
 # and span attributes are an allow-list of keys on top of this (telemetry/tracing.py).
 #
+# The left guard of the plain `sk-` rule: "not in the middle of a word". The first alternative is
+# the whole idea; the others are what makes it true on escaped text, where the letter or digit
+# left of the key is the tail of an escape sequence and not part of a word. One lookbehind per
+# escape syntax because Python's `re` only accepts a fixed width inside each one.
+#
+# It is a list of known cases and it is the weaker half of this module: a key glued to a letter
+# by plain concatenation, or behind an escape syntax missing here, still passes (ADR-037).
+_NOT_MID_WORD = (
+    r"(?:(?<![A-Za-z0-9])"  # start of text, space, punctuation
+    r"|(?<=\\[abfnrtv])"  # \n, \t and the other one-letter escapes of repr and JSON
+    r"|(?<=\\x[0-9A-Fa-f]{2})"  # \x1b
+    r"|(?<=\\u[0-9A-Fa-f]{4})"  # \u003d
+    r"|(?<=%[0-9A-Fa-f]{2})"  # percent-encoding in a URL: %20, %3D
+    r"|(?<=[\[0-9]m))"  # the `m` that closes an ANSI colour code: ESC[0m, ESC[1;31m
+)
+
 # Each pattern is anchored on a distinctive prefix plus a minimum length, so ordinary words and
 # ids do not match.
 #
@@ -65,7 +81,7 @@ SECRET_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"sk-ant-[A-Za-z0-9_-]{20,}",
         # OpenAI-style (`sk-...`) keys. The one guarded rule: `disk-usage-...` and
         # `task-<uuid>` contain `sk-` followed by twenty characters of the same alphabet.
-        r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}",
+        _NOT_MID_WORD + r"sk-[A-Za-z0-9_-]{20,}",
         # AWS access key id: fixed prefix, then exactly 16 upper-case alphanumerics.
         r"(?:AKIA|ASIA)[0-9A-Z]{16}\b",
         # A JWT: header and payload are base64url JSON, which always starts with `eyJ` ("{\"").
