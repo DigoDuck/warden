@@ -34,7 +34,6 @@ def json_lines(text: str) -> list[dict[str, Any]]:
 
 def event_counts(text: str) -> dict[str, int]:
     """How many lines of each event `text` holds, for a failure message that shows no log text."""
-    __tracebackhide__ = True
     counts: Counter[str] = Counter()
     for raw in text.splitlines():
         try:

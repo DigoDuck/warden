@@ -5,6 +5,7 @@ loopback port nobody listens on.
 """
 
 import contextlib
+import http.client
 import os
 import pathlib
 import socket
@@ -34,7 +35,11 @@ def _free_port() -> int:
 
 def _status(url: str) -> int | None:
     __tracebackhide__ = True  # the URL may carry the planted value
-    with contextlib.suppress(OSError), _HTTP.open(url, timeout=5) as response:
+    # HTTPException is not an OSError, and a traceback through here would show `url`.
+    with (
+        contextlib.suppress(OSError, http.client.HTTPException),
+        _HTTP.open(url, timeout=5) as response,
+    ):
         return int(response.status)
     return None
 

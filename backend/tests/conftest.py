@@ -105,8 +105,9 @@ def json_logs() -> Iterator[JsonLogs]:
     hooks = sys.excepthook, threading.excepthook, sys.unraisablehook
 
     buffer = io.StringIO()
-    configure_logging(level="DEBUG", stream=buffer)
     try:
+        # Inside the `try`: a failure halfway through it must still put the state back.
+        configure_logging(level="DEBUG", stream=buffer)
         # pytest prints what its capture handlers got when a test fails, and foreign records
         # reach them unredacted: mute them while a test may be logging planted values.
         with pytest.MonkeyPatch.context() as patch:

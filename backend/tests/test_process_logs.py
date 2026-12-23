@@ -190,6 +190,10 @@ async def test_a_planted_token_never_reaches_a_real_worker_output(
             "OTEL_EXPORTER_OTLP_ENDPOINT": f"http://127.0.0.1:{_closed_port()}",
             "OTEL_EXPORTER_OTLP_TIMEOUT": "2",
         }
+        # Inherited from the developer's shell, the first would send spans to a real collector,
+        # and either would keep the exporter line this test waits for from appearing.
+        env.pop("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", None)
+        env.pop("OTEL_SDK_DISABLED", None)
         # Files, never pipes nobody reads: a pipe holds 4096 bytes on Windows.
         out_path, err_path = tmp_path / "worker.out", tmp_path / "worker.err"
         client = docker_sdk.from_env()
@@ -242,8 +246,11 @@ async def test_a_planted_token_never_reaches_a_real_worker_output(
             status, requests = row.status, len(stub.requests)
             assert (status, requests) == ("SUCCEEDED", 4), f"{status}, {requests} requests: {seen}"
 
-            # The scan: raw bytes of stdout and of stderr, nothing skipped.
+            # The scan: raw bytes of stdout and of stderr, nothing skipped. The fragment of the
+            # unshaped value catches a copy that was cut or rewritten and so is no longer whole.
+            fragment = configured.rsplit("-", 1)[1][:12]
             found = {
+                "fragment": [_occurrences(data, fragment) for data in raw],
                 "shaped": [_occurrences(data, shaped) for data in raw],
                 "configured": [_occurrences(data, configured) for data in raw],
             }
@@ -306,6 +313,12 @@ async def test_a_planted_token_never_reaches_a_real_worker_output(
                 proc.kill()
                 proc.wait(timeout=15)
             await _remove_leftovers(client, task_id)
+
+        # The cleanup can fail without a word (its wait ends at a deadline, the volume removal
+        # swallows the daemon's errors): count what is left.
+        containers = len(_containers_for(client, task_id))
+        volumes = len(client.volumes.list(filters={"label": f"warden.task={task_id}"}))
+        assert (containers, volumes) == (0, 0), f"{containers} containers, {volumes} volumes left"
 
 
 async def test_the_redaction_processor_is_what_removes_the_planted_token(

@@ -632,6 +632,7 @@ def test_the_runner_process_logs_json_across_its_own_migration() -> None:
         "WARDEN_PROVIDER": "fake",
         "ANTHROPIC_API_KEY": "",
     }
+    done: subprocess.CompletedProcess[str] | None = None
     try:
         done = subprocess.run(
             [
@@ -653,8 +654,12 @@ def test_the_runner_process_logs_json_across_its_own_migration() -> None:
             timeout=120,
             check=False,
         )
+    except subprocess.TimeoutExpired:
+        pass  # reported below: here pytest would print the frames that hold the child's output
     finally:
         asyncio.run(_drop_database(scratch))
+    if done is None:
+        pytest.fail("the eval runner did not finish within 120 s", pytrace=False)
 
     plain, loggers = _stderr_loggers(done.stderr)
     # Exit 1: nothing was scored. Computed first: an assert naming `done` would print the
