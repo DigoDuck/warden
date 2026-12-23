@@ -13,6 +13,7 @@ def json_lines(text: str) -> list[dict[str, Any]]:
 
     The failure names the line number only: the line itself may hold a planted value.
     """
+    __tracebackhide__ = True  # pytest prints a failing frame's arguments: here, the log text
     lines: list[dict[str, Any]] = []
     for number, raw in enumerate(text.splitlines(), start=1):
         if not raw.strip() or raw.startswith(_NOT_A_LOG_LINE):

@@ -24,7 +24,6 @@ from warden import telemetry
 from warden.config import Settings, get_settings
 from warden.providers.pricing import billed_model
 from warden.telemetry import configure_logging, get_logger, is_configured
-from warden.telemetry.logs import JsonLineHandler
 
 _SHAPED: list[Callable[[], str]] = [
     fake_secrets.github_pat,
@@ -37,12 +36,16 @@ _SHAPED: list[Callable[[], str]] = [
 
 
 def _only_line(logs: JsonLogs) -> dict[str, Any]:
+    __tracebackhide__ = True
     lines = logs.lines()
-    assert len(lines) == 1
+    count = len(lines)
+    assert count == 1
     return lines[0]
 
 
 def _assert_absent(text: str, *planted: str) -> None:
+    # pytest prints a failing frame's arguments, and these are the log text and the secrets.
+    __tracebackhide__ = True
     # Also as JSON writes it: a PEM's newlines are escaped in the output, so looking for the
     # raw value alone would pass whether or not it was redacted.
     counts = [text.count(value) + text.count(json.dumps(value)[1:-1]) for value in planted]
@@ -155,7 +158,8 @@ def test_shaped_secrets_are_redacted_everywhere_in_the_event(
 
     line = _only_line(json_logs)
     _assert_absent(json_logs.text, secret)
-    assert json.dumps(line).count("[redacted]") == 7
+    redacted = json.dumps(line).count("[redacted]")
+    assert redacted == 7
 
 
 @pytest.mark.parametrize("variable", ["GITHUB_TOKEN", "ANTHROPIC_API_KEY"])
@@ -170,7 +174,8 @@ def test_a_configured_secret_is_redacted_by_value(
 
         line = _only_line(json_logs)
         _assert_absent(json_logs.text, secret)
-        assert line["detail"] == "the value is [redacted]"
+        replaced = line["detail"] == "the value is [redacted]"
+        assert replaced
     finally:
         get_settings.cache_clear()
 
@@ -189,9 +194,10 @@ def test_an_exception_message_and_a_chained_cause_are_redacted(json_logs: JsonLo
     line = _only_line(json_logs)
     _assert_absent(json_logs.text, inner, outer)
     rendered = line["exception"]
-    assert "ValueError" in rendered
-    assert "RuntimeError" in rendered
-    assert rendered.count("[redacted]") == 2
+    named = ["ValueError" in rendered, "RuntimeError" in rendered]
+    assert named == [True, True]
+    redacted = rendered.count("[redacted]")
+    assert redacted == 2
 
 
 def test_an_object_that_cannot_be_stringified_does_not_raise(json_logs: JsonLogs) -> None:
@@ -209,30 +215,24 @@ def test_an_object_that_cannot_be_stringified_does_not_raise(json_logs: JsonLogs
 
     line = _only_line(json_logs)
     _assert_absent(json_logs.text, secret)
-    assert line["broken"] == "[unredactable: RuntimeError]"
-    assert json.dumps(line["cyclic"]).count("[unredactable: RecursionError]") == 1
+    replaced = line["broken"] == "[unredactable: RuntimeError]"
+    assert replaced
+    cut = json.dumps(line["cyclic"]).count("[unredactable: RecursionError]")
+    assert cut == 1
 
 
 def test_a_record_that_cannot_be_formatted_leaks_nothing(
     json_logs: JsonLogs, capfd: pytest.CaptureFixture[str]
 ) -> None:
     secret = _unshaped()
-    # pytest's own capture handler re-raises on a bad record; only ours must see this one.
-    configure_logging(level="DEBUG", stream=json_logs.buffer)
-    root = logging.getLogger()
-    root.handlers = [h for h in root.handlers if isinstance(h, JsonLineHandler)]
-
     logging.getLogger("lib").warning("%d", secret)
 
     captured = capfd.readouterr()
     _assert_absent(json_logs.text + captured.out + captured.err, secret)
     line = _only_line(json_logs)
-    assert (line["event"], line["level"], line["logger"], line["error_type"]) == (
-        "logging.failed",
-        "error",
-        "lib",
-        "TypeError",
-    )
+    fields = (line["event"], line["level"], line["logger"], line["error_type"])
+    expected = fields == ("logging.failed", "error", "lib", "TypeError")
+    assert expected
 
 
 def test_stdlib_records_go_through_the_same_pipeline(json_logs: JsonLogs) -> None:
@@ -247,11 +247,14 @@ def test_stdlib_records_go_through_the_same_pipeline(json_logs: JsonLogs) -> Non
 
     lines = json_logs.lines()
     _assert_absent(json_logs.text, secret)
-    assert [(line["event"], line["level"], line["logger"]) for line in lines] == [
+    fields = [(line["event"], line["level"], line["logger"]) for line in lines]
+    expected = fields == [
         ("got [redacted] back", "warning", "thirdparty.lib"),
         ("it failed", "error", "thirdparty.lib"),
     ]
-    assert "ValueError: boom [redacted]" in lines[1]["exception"]
+    assert expected
+    traced = "ValueError: boom [redacted]" in lines[1]["exception"]
+    assert traced
 
 
 def test_the_pricing_warning_is_a_json_line(json_logs: JsonLogs) -> None:
@@ -290,9 +293,12 @@ def test_uvicorn_loggers_are_rewired_into_the_pipeline(json_logs: JsonLogs) -> N
 
     _assert_absent(json_logs.text, secret)
     line = _only_line(json_logs)
-    assert line["event"] == '127.0.0.1:1 - "GET /tasks?probe=[redacted] HTTP/1.1" 200'
-    assert line["logger"] == "uvicorn.access"
-    assert len(private.getvalue()) == 0
+    rendered = line["event"] == '127.0.0.1:1 - "GET /tasks?probe=[redacted] HTTP/1.1" 200'
+    assert rendered
+    named = line["logger"] == "uvicorn.access"
+    assert named
+    bypassed = len(private.getvalue())
+    assert bypassed == 0
 
 
 def test_configure_logging_twice_emits_one_line(json_logs: JsonLogs) -> None:
@@ -332,7 +338,8 @@ def test_an_uncaught_exception_is_logged_as_json(json_logs: JsonLogs) -> None:
         ("process.interrupted", "info", False),
         ("process.uncaught_exception", "critical", True),
     ]
-    assert "RuntimeError: nobody caught [redacted]" in lines[0]["exception"]
+    traced = "RuntimeError: nobody caught [redacted]" in lines[0]["exception"]
+    assert traced
 
 
 def test_python_warnings_are_logged_as_json(json_logs: JsonLogs) -> None:
@@ -351,4 +358,5 @@ def test_python_warnings_are_logged_as_json(json_logs: JsonLogs) -> None:
     _assert_absent(json_logs.text, secret)
     line = _only_line(json_logs)
     assert (line["level"], line["logger"]) == ("warning", "py.warnings")
-    assert "deprecated [redacted]" in line["event"]
+    reported = "deprecated [redacted]" in line["event"]
+    assert reported

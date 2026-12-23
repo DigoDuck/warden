@@ -103,7 +103,11 @@ def json_logs() -> Iterator[JsonLogs]:
     buffer = io.StringIO()
     configure_logging(level="DEBUG", stream=buffer)
     try:
-        yield JsonLogs(buffer)
+        # pytest prints what its capture handlers got when a test fails, and foreign records
+        # reach them unredacted: mute them while a test may be logging planted values.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(LogCaptureHandler, "emit", lambda self, record: None)
+            yield JsonLogs(buffer)
     finally:
         captured = [h for h in root.handlers if isinstance(h, LogCaptureHandler)]
         root.handlers = [*handlers, *captured]
