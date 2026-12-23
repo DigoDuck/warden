@@ -18,12 +18,12 @@ import pathlib
 import signal
 import socket
 import sys
-import traceback
 import uuid
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+import structlog
 from docker.errors import DockerException
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -73,7 +73,6 @@ CANCEL_POLL_SECONDS = 1.0
 # What a single poll from `_beat` or `_watch_cancel` may hit and survive: the connection
 # dropping (OSError) or the database refusing one statement (SQLAlchemyError wraps asyncpg).
 # Anything else is a bug and still propagates.
-# ponytail: retried silently, there is no logging yet; log it once structlog lands (week 7).
 _TRANSIENT_DB_ERRORS = (OSError, SQLAlchemyError)
 
 # States a task does not come back from. Only then is its workspace thrown away: a task
@@ -203,7 +202,8 @@ async def _beat(
             async with session_factory() as session:
                 alive = await queue.heartbeat(session, task_id, holder, lease_seconds=lease_seconds)
                 await session.commit()
-        except _TRANSIENT_DB_ERRORS:
+        except _TRANSIENT_DB_ERRORS as exc:
+            log.warning("worker.heartbeat_failed", error_type=type(exc).__name__, error=str(exc))
             # One failed beat costs one interval; the lease is several intervals long. Dying
             # here instead would let `run_once`'s `finally` re-raise the error, skip
             # `sandbox.destroy()` and take `run_forever` down over a blip.
@@ -233,7 +233,8 @@ async def _watch_cancel(
         try:
             async with session_factory() as session:
                 requested = await cancel.is_requested(session, task_id)
-        except _TRANSIENT_DB_ERRORS:
+        except _TRANSIENT_DB_ERRORS as exc:
+            log.warning("worker.cancel_poll_failed", error_type=type(exc).__name__, error=str(exc))
             # Same reasoning as `_beat`: one bad poll costs one poll. A watcher that died
             # here would stop killing the sandbox for the rest of the run.
             continue
@@ -288,6 +289,7 @@ async def run_claimed_task(
             # A new dict, not an in-place edit: SQLAlchemy does not see a mutated JSONB value.
             task.trace_id = ids[0]
             task.state = {**task.state, ROOT_SPAN_KEY: ids[1]}
+        log.info("task.started", resumed=resume is not None)
 
         result = await run_task(
             session,
@@ -311,6 +313,13 @@ async def run_claimed_task(
                 "warden.iterations": result.iterations,
                 "warden.cost_usd": result.cost_usd,
             }
+        )
+        log.info(
+            "task.finished" if result.status in TERMINAL_STATUSES else "task.paused",
+            status=result.status,
+            iterations=result.iterations,
+            cost_usd=str(result.cost_usd),
+            reason=result.reason,
         )
         return result
 
@@ -339,7 +348,13 @@ async def discard_orphaned_workspace_volumes(
     """
     try:
         task_ids = await asyncio.to_thread(list_task_ids_with_workspace_volumes)
-    except _JANITOR_TRANSIENT_ERRORS:
+    except _JANITOR_TRANSIENT_ERRORS as exc:
+        log.warning(
+            "worker.janitor_failed",
+            stage="list_volumes",
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
         return
     if not task_ids:
         return
@@ -347,8 +362,10 @@ async def discard_orphaned_workspace_volumes(
     uuids = []
     for task_id in task_ids:
         # Only Warden writes this label, but a hand-made volume must not take the worker down.
-        with contextlib.suppress(ValueError):
+        try:
             uuids.append(uuid.UUID(task_id))
+        except ValueError:
+            log.debug("worker.janitor_foreign_volume", label=task_id)
     if not uuids:
         return
 
@@ -357,7 +374,13 @@ async def discard_orphaned_workspace_volumes(
             rows = (
                 await session.execute(select(Task.id, Task.status).where(Task.id.in_(uuids)))
             ).all()
-    except _TRANSIENT_DB_ERRORS:
+    except _TRANSIENT_DB_ERRORS as exc:
+        log.warning(
+            "worker.janitor_failed",
+            stage="read_statuses",
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
         return
 
     status_by_id = {str(task_id): status for task_id, status in rows}
@@ -369,8 +392,17 @@ async def discard_orphaned_workspace_volumes(
         # (nothing in Warden deletes tasks) is the cheaper mistake.
         if status_by_id.get(task_id) not in TERMINAL_STATUSES:
             continue
-        with contextlib.suppress(*_JANITOR_TRANSIENT_ERRORS):
+        try:
             await asyncio.to_thread(discard_workspace_volume, task_id)
+        except _JANITOR_TRANSIENT_ERRORS as exc:
+            log.warning(
+                "worker.janitor_failed",
+                stage="discard",
+                error_type=type(exc).__name__,
+                error=str(exc),
+                # Not `task_id`: the janitor runs outside any task.
+                volume_task_id=task_id,
+            )
 
 
 class Worker:
@@ -419,12 +451,9 @@ class Worker:
         """
         cap = self._daily_spend_cap_usd
         if capped and not self._capped:
-            print(
-                f"worker {self.id}: spend cap reached (US$ {spent} of US$ {cap} in the last "
-                "24 h); not claiming"
-            )
+            log.warning("worker.spend_cap_reached", spent_usd=str(spent), cap_usd=str(cap))
         elif not capped and self._capped:
-            print(f"worker {self.id}: spend back under the cap; claiming again")
+            log.info("worker.spend_cap_cleared")
         self._capped = capped
 
     def stop(self) -> None:
@@ -433,12 +462,20 @@ class Worker:
 
     async def run_once(self) -> RunResult | None:
         """Claim one task and run it. None means the queue was empty, the spend cap held the
-        claim back, or the database was briefly unreachable while claiming (see the `except`
-        below): `run_forever` treats all of them the same way, an idle poll's worth of backoff
-        before trying again, which is what turns a downed database (seen for real when Docker
-        Desktop restarts) into a worker that keeps polling instead of one that dies.
+        claim back, the database was briefly unreachable while claiming (see the `except` in
+        `_run_once`), or the task is no longer ours: the lease was lost, or the guard found the
+        task already terminal or parked. `run_forever` treats all of them the same way, an idle
+        poll's worth of backoff before trying again, which is what turns a downed database (seen
+        for real when Docker Desktop restarts) into a worker that keeps polling instead of one
+        that dies.
         """
-        return await self._run_once()
+        # Bound here too, not only in main(): the evals and the tests drive run_once directly.
+        with structlog.contextvars.bound_contextvars(worker_id=self.id):
+            try:
+                return await self._run_once()
+            finally:
+                # _run_once binds task_id after a claim; the next poll must not inherit it.
+                structlog.contextvars.unbind_contextvars("task_id")
 
     async def _run_once(self) -> RunResult | None:
         # Fail closed (ADR-035 D10): checked before the claim, so the task after the third crash
@@ -465,7 +502,8 @@ class Worker:
                 if task is None and self._daily_spend_cap_usd is not None:
                     spent = await spend.spent_in_window(session)
                 await session.commit()
-        except _TRANSIENT_DB_ERRORS:
+        except _TRANSIENT_DB_ERRORS as exc:
+            log.warning("worker.claim_failed", error_type=type(exc).__name__, error=str(exc))
             return None
         if self._daily_spend_cap_usd is not None:
             # A claim that returned a task counts as "not capped".
@@ -475,6 +513,9 @@ class Worker:
         if task is None:
             return None
         task_id = task.id
+        # Before create_task: an asyncio task copies the context when it is created, so this
+        # order is what gives the heartbeat's and the cancel poll's lines their task_id.
+        structlog.contextvars.bind_contextvars(task_id=str(task_id))
 
         beat = asyncio.create_task(_beat(self._sessions, task_id, self.id, self._lease_seconds))
         # The workspace volume is named after the task, so a sandbox created here attaches
@@ -535,6 +576,7 @@ class Worker:
                     # is no longer ours to finish, and let the `finally` below leave the
                     # workspace alone for whoever owns it now.
                     lease_lost = True
+                    log.warning("task.lease_lost")
                     return None
                 except Exception as exc:
                     # Last resort (ADR-035). Anything that escapes the loop and is not a
@@ -545,7 +587,7 @@ class Worker:
                     #
                     # Why `Exception` and so broad: the point is every bug that fires after
                     # a paid call, which cannot be listed in advance. It stays loud, never
-                    # silent: the traceback goes to stderr, the reason names the exception
+                    # silent: the traceback goes to the log, the reason names the exception
                     # type, the audit log and a FAILED task in the metrics keep it.
                     # Why only the type name in the reason: the message of an arbitrary
                     # exception can quote a path, a statement or tool output, and the reason
@@ -557,7 +599,7 @@ class Worker:
                     # LeaseLost, that error escapes this clause and the worker dies as it
                     # always did. A live worker that could not record the failure would
                     # reclaim the task after the lease and loop on a paid call.
-                    traceback.print_exc()
+                    log.error("task.crashed", error_type=type(exc).__name__, exc_info=True)
                     await session.rollback()
                     failed = await self._fail_after_crash(task_id, exc)
                     # Counted whether or not this worker still owned the task: a crash is a
@@ -600,6 +642,7 @@ class Worker:
             try:
                 return await fail_after_internal_error(session, task_id, self.id, reason=reason)
             except queue.LeaseLost:
+                log.warning("task.lease_lost")
                 return None
 
     async def run_forever(self) -> None:
