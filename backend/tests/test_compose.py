@@ -63,7 +63,12 @@ def test_compose_defaults_match_the_settings_defaults(
 ) -> None:
     env = _environment(services, "worker") | _environment(services, "api")
     defaults: dict[str, str] = {}
-    for name in ("WARDEN_PROVIDER", "WARDEN_MODEL", "WARDEN_DAILY_SPEND_CAP_USD"):
+    for name in (
+        "WARDEN_PROVIDER",
+        "WARDEN_MODEL",
+        "WARDEN_DAILY_SPEND_CAP_USD",
+        "WARDEN_LOG_LEVEL",
+    ):
         # Compose turns an unset `${VAR:-}` into an empty string, which pydantic reads as an
         # invalid value, so each default must be spelled out and equal to the Settings one.
         assert name in env, f"{name} is not passed by Compose"
@@ -78,6 +83,7 @@ def test_compose_defaults_match_the_settings_defaults(
         Decimal(defaults["WARDEN_DAILY_SPEND_CAP_USD"])
         == fields["warden_daily_spend_cap_usd"].default
     )
+    assert defaults["WARDEN_LOG_LEVEL"] == fields["warden_log_level"].default
 
 
 def test_api_and_worker_read_the_same_cap(services: dict[str, dict[str, object]]) -> None:

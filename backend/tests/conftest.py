@@ -1,18 +1,25 @@
 import asyncio
+import io
+import logging
 import os
 import pathlib
-from collections.abc import AsyncIterator
+import sys
+import threading
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
+from _pytest.logging import LogCaptureHandler
 from alembic.config import Config
 from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from alembic import command
+from tests.logs_support import JsonLogs
 from warden.config import get_settings
 from warden.db import make_engine, make_session_factory, with_database
 from warden.identity.jwt import KeyPair, _kid_for
+from warden.telemetry import configure_logging
 
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
 # Overridable so two checkouts can run the suite against one Postgres at the same time.
@@ -79,6 +86,41 @@ def keys() -> KeyPair:
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public_key = private_key.public_key()
     return KeyPair(private_key=private_key, public_key=public_key, kid=_kid_for(public_key))
+
+
+@pytest.fixture
+def json_logs() -> Iterator[JsonLogs]:
+    """The real log pipeline writing to memory, and the process-wide state put back afterwards.
+
+    pytest's own log capture is muted while this fixture is active, so `caplog` stays empty:
+    never combine the two.
+    """
+    root = logging.getLogger()
+    # pytest's capture handlers are per phase and pytest removes them itself: restoring the ones
+    # seen at setup would leave them on the root for the rest of the session.
+    handlers = [h for h in root.handlers if not isinstance(h, LogCaptureHandler)]
+    level = root.level
+    uvicorn = [logging.getLogger(n) for n in ("uvicorn", "uvicorn.error", "uvicorn.access")]
+    uvicorn_state = [(logger, logger.handlers[:], logger.propagate) for logger in uvicorn]
+    hooks = sys.excepthook, threading.excepthook, sys.unraisablehook
+
+    buffer = io.StringIO()
+    try:
+        # Inside the `try`: a failure halfway through it must still put the state back.
+        configure_logging(level="DEBUG", stream=buffer)
+        # pytest prints what its capture handlers got when a test fails, and foreign records
+        # reach them unredacted: mute them while a test may be logging planted values.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(LogCaptureHandler, "emit", lambda self, record: None)
+            yield JsonLogs(buffer)
+    finally:
+        captured = [h for h in root.handlers if isinstance(h, LogCaptureHandler)]
+        root.handlers = [*handlers, *captured]
+        root.setLevel(level)
+        for logger, own, propagate in uvicorn_state:
+            logger.handlers, logger.propagate = own, propagate
+        sys.excepthook, threading.excepthook, sys.unraisablehook = hooks
+        logging.captureWarnings(False)
 
 
 def pytest_configure(config: pytest.Config) -> None:

@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import (
 def make_engine(url: str) -> AsyncEngine:
     # pool_pre_ping: the Compose Postgres restarts without telling the application.
     # Without it, the first query after a restart fails on a dead connection.
-    return create_async_engine(url, pool_pre_ping=True)
+    # hide_parameters: by default a DBAPIError's message carries the bound parameters, and here
+    # those are event payloads, tool output and specs, on their way into a log line.
+    return create_async_engine(url, pool_pre_ping=True, hide_parameters=True)
 
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

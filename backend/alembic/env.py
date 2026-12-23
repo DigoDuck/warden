@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from warden.config import get_settings
 from warden.models import Base
+from warden.telemetry.logs import is_configured
 
 config = context.config
 
@@ -18,10 +19,12 @@ config.set_main_option(
     config.get_main_option("sqlalchemy.url") or get_settings().database_url,
 )
 
-if config.config_file_name is not None:
+if config.config_file_name is not None and not is_configured():
     # Migrations also run in process (the eval runner, the tests), after the application's
     # loggers exist. The default (True) would silence all of them: it hid the pricing fallback
     # WARNING and the OTLP exporter's errors.
+    # A process that installed the JSON pipeline is left alone altogether: fileConfig would
+    # replace its redacting handler with alembic.ini's plain-text one and raise the level.
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata

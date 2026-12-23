@@ -13,7 +13,10 @@ planted file does win without it, so none of these tests can pass vacuously.
 
 import asyncio
 import dataclasses
+import json
+import os
 import pathlib
+import subprocess
 import sys
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -45,7 +48,7 @@ from warden.sandbox.docker import (
 from warden.tools.sandboxed import build_registry
 
 from evals import coding, runner
-from evals.coding_checks import Item, load_items
+from evals.coding_checks import Item, ItemResult, load_items
 
 aio = pytest.mark.asyncio(loop_scope="module")
 sandbox_test = pytest.mark.sandbox
@@ -550,6 +553,121 @@ def test_the_total_cap_skips_every_remaining_item(
     out = capsys.readouterr().out
     assert "issue-09 - budget cap" in out
     assert code == 1  # nothing was scored
+
+
+# --------------------------------------------------------------------------------------
+# Logs and redaction (no Docker)
+# --------------------------------------------------------------------------------------
+
+
+def _planted() -> str:
+    # Shaped like a GitHub token and assembled at runtime, so secret scanners ignore this file.
+    return "gh" + "p_" + "Zx9Qw3Er7Ty1Ui5Op2As4Df6Gh8Jk0Lm3Nb7"
+
+
+def test_a_printed_detail_is_redacted(capsys: pytest.CaptureFixture[str]) -> None:
+    for state in ("error", "done"):
+        coding._print_result(
+            ItemResult(id=state, state=state, detail=f"leaked {_planted()} here")
+        )
+
+    out = capsys.readouterr().out
+    # Counts computed first: a failing assertion must not show the planted value.
+    counted = (out.count(_planted()), out.count("leaked [redacted] here"))
+    assert counted == (0, 2)
+
+
+def test_a_behavioral_case_that_blows_up_has_a_redacted_detail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _blow_up(case: runner.Case, ctx: runner.Context) -> uuid.UUID:
+        raise RuntimeError(f"leaked {_planted()}")
+
+    monkeypatch.setitem(runner._RUNNERS, "probe", _blow_up)
+    case = runner.Case(
+        id=0,
+        key="probe",
+        status="active",
+        reason=None,
+        script=[],
+        budget=None,
+        expect={},
+    )
+
+    outcome = asyncio.run(runner.run_case(case, cast(runner.Context, None)))
+
+    checked = (
+        outcome.state,
+        outcome.detail.count(_planted()),
+        "[redacted]" in outcome.detail,
+    )
+    assert checked == ("FAIL", 0, True)
+
+
+def _stderr_loggers(text_: str) -> tuple[int, list[str]]:
+    """How many non-empty lines are not a JSON object, and the logger of each one that is."""
+    __tracebackhide__ = True  # as in logs_support: no log text in a failure
+    plain, loggers = 0, []
+    for raw in text_.splitlines():
+        if not raw.strip() or raw.startswith("Coverage.py warning"):
+            continue
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            loggers.append(str(parsed.get("logger", "")))
+        else:
+            plain += 1
+    return plain, loggers
+
+
+def test_the_runner_process_logs_json_across_its_own_migration() -> None:
+    # A real process, so the in-process migration runs under the pipeline `__main__` installs.
+    # It can never reach a real model: fake provider, a zero cap, and no key in the environment.
+    scratch = "warden_evals_coding_proc"
+    env = {
+        **os.environ,
+        "WARDEN_TEST_DB": scratch,
+        "WARDEN_PROVIDER": "fake",
+        "ANTHROPIC_API_KEY": "",
+    }
+    done: subprocess.CompletedProcess[str] | None = None
+    try:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "evals.coding",
+                "--provider",
+                "fake",
+                "--max-usd-total",
+                "0",
+                "--only",
+                "issue-09",
+            ],
+            cwd=coding.REPO_ROOT,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        pass  # reported below: here pytest would print the frames that hold the child's output
+    finally:
+        asyncio.run(_drop_database(scratch))
+    if done is None:
+        pytest.fail("the eval runner did not finish within 120 s", pytrace=False)
+
+    plain, loggers = _stderr_loggers(done.stderr)
+    # Exit 1: nothing was scored. Computed first: an assert naming `done` would print the
+    # child's whole output on a failure.
+    checked = (done.returncode, "issue-09 - budget cap" in done.stdout)
+    assert checked == (1, True), f"{plain} plain line(s), {len(loggers)} JSON"
+    assert plain == 0, f"{plain} plain line(s) on stderr, {len(loggers)} JSON"
+    assert any(name.startswith("alembic") for name in loggers), sorted(set(loggers))
 
 
 async def _drop_database(name: str) -> None:

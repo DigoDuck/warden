@@ -18,18 +18,20 @@ from collections.abc import AsyncIterator
 from decimal import Decimal
 
 import pytest
-from anthropic import AsyncAnthropic
 from cryptography.hazmat.primitives import serialization
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests import fake_secrets
-from tests.anthropic_stub import STUB_MODEL, AnthropicStub, error_reply, message_reply
-from tests.conftest import TEST_DB
-from warden.config import get_settings
+from tests.anthropic_stub import (
+    STUB_MODEL,
+    AnthropicStub,
+    error_reply,
+    message_reply,
+    stub_worker_env,
+)
+from tests.logs_support import event_counts, json_lines
 from warden.core import queue
 from warden.core.events import read_events
-from warden.db import with_database
 from warden.identity.jwt import KeyPair
 from warden.models import ModelCall, Task, User
 from warden.sandbox.docker import discard_workspace_volume, list_task_ids_with_workspace_volumes
@@ -87,8 +89,8 @@ async def _wait_until(
     status = await _status(session, task_id)
     while status not in done and loop.time() < deadline:
         assert proc.poll() is None, (
-            f"the worker process exited ({proc.returncode}) while task {task_id} was {status}:\n"
-            f"{_read_log(log)}"
+            f"the worker process exited ({proc.returncode}) while task {task_id} was {status}: "
+            f"{event_counts(_read_log(log))}"
         )
         await asyncio.sleep(0.3)
         status = await _status(session, task_id)
@@ -96,10 +98,10 @@ async def _wait_until(
     if status not in done and not exited:
         proc.kill()  # the worker's own output is the only clue to what it was doing
         proc.wait(timeout=30)
-    output = _read_log(log) if status not in done else ""
+    seen = event_counts(_read_log(log)) if status not in done else {}
     assert status in done, (
         f"task {task_id} is {status} after {seconds}s; the worker "
-        f"{'had exited' if exited else 'was still alive'}:\n{output}"
+        f"{'had exited' if exited else 'was still alive'}: {seen}"
     )
     return status
 
@@ -109,7 +111,6 @@ async def test_a_real_worker_survives_a_provider_error_and_runs_the_next_task(
     session: AsyncSession,
     keys: KeyPair,
     tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import docker as docker_sdk
 
@@ -125,13 +126,6 @@ async def test_a_real_worker_survives_a_provider_error_and_runs_the_next_task(
     stub = AnthropicStub([plan, err529, err529, err529, plan, finish, verdict])
 
     with stub.serve() as base_url:
-        # Safety pin, before any process starts: prove the SDK honours ANTHROPIC_BASE_URL, so
-        # no request of this test can leave the machine.
-        monkeypatch.setenv("ANTHROPIC_BASE_URL", base_url)
-        if not str(AsyncAnthropic(api_key="x").base_url).startswith(base_url):
-            pytest.fail("the SDK ignored ANTHROPIC_BASE_URL: refusing to start a worker")
-        monkeypatch.undo()
-
         user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="worker")
         session.add(user)
         await session.flush()
@@ -154,16 +148,9 @@ async def test_a_real_worker_survives_a_provider_error_and_runs_the_next_task(
             )
         )
         env = {
-            **os.environ,
-            "DATABASE_URL": with_database(get_settings().database_url, TEST_DB),
+            **stub_worker_env(base_url),
             "JWT_PRIVATE_KEY_PATH": str(key_path),
-            "WARDEN_PROVIDER": "anthropic",
-            "ANTHROPIC_API_KEY": fake_secrets.anthropic_key(),
-            "WARDEN_MODEL": "claude-opus-5-5",
-            "ANTHROPIC_BASE_URL": base_url,
-            "NO_PROXY": "127.0.0.1,localhost",
             "GITHUB_TOKEN": "",
-            "GITHUB_REPO": "",
         }
 
         client = docker_sdk.from_env()
@@ -241,8 +228,23 @@ async def test_a_real_worker_survives_a_provider_error_and_runs_the_next_task(
             proc.terminate()
             proc.wait(timeout=60)
             log_file.close()
-            output = _read_log(log_path)
-            assert "Traceback" not in output, output
+            lines = json_lines(_read_log(log_path))
+            tracebacks = sum("exception" in line for line in lines)
+            assert tracebacks == 0
+            ends = sorted(
+                (line.get("task_id", ""), line.get("status", ""))
+                for line in lines
+                if line["event"] == "task.finished"
+            )
+            ends_ok = ends == sorted([(str(a_id), "FAILED"), (str(b_id), "SUCCEEDED")])
+            assert ends_ok, f"{len(ends)} task.finished lines"
+            # The stub echoes a model name with no price: the stdlib warning of
+            # `providers/pricing.py` must come out through the same pipeline.
+            unpriced = sum(
+                line["level"] == "warning" and line.get("logger") == "warden.providers.pricing"
+                for line in lines
+            )
+            assert unpriced >= 1
 
             for task_id in (a_id, b_id):
                 assert (

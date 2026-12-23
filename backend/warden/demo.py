@@ -23,6 +23,7 @@ from warden.config import get_settings
 from warden.core import events
 from warden.core.loop import Budget, run_task
 from warden.db import make_engine, make_session_factory
+from warden.identity import broker
 from warden.identity.jwt import load_keys
 from warden.models import Evidence, User, Verdict
 from warden.models import Task as TaskRow
@@ -30,6 +31,7 @@ from warden.plan.planner import ProviderPlanner
 from warden.policy.engine import load_policy, never_readable
 from warden.providers.factory import ProviderConfigError, build_provider_factory
 from warden.sandbox.docker import Sandbox, SandboxProfile, discard_workspace_volume
+from warden.telemetry import configure_logging
 from warden.tools.sandboxed import build_publish_registry, build_registry
 from warden.verify.reviewer import ProviderReviewer
 from warden.verify.runner import Verifier
@@ -133,15 +135,19 @@ async def main(kind: str | None) -> int:
         print(f"iterations {result.iterations}")
         print(f"cost       ${result.cost_usd}")
         if result.summary:
-            print(f"summary    {result.summary.strip()[:500]}")
+            # Model text. Redacted before the cut: a cut token no longer matches its pattern.
+            print(f"summary    {broker.redact(result.summary.strip())[:500]}")
         if result.reason:
-            print(f"reason     {result.reason}")
+            print(f"reason     {broker.redact(result.reason)}")
 
     await engine.dispose()
     return 0 if result.status == "SUCCEEDED" else 1
 
 
 if __name__ == "__main__":
+    # stderr: stdout is the program's result. Here and not in main(), so importing it and
+    # calling main() never rewires the caller's logging.
+    configure_logging(stream=sys.stderr)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", choices=["fake", "anthropic"], default=None)
     sys.exit(asyncio.run(main(parser.parse_args().provider)))

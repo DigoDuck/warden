@@ -10,11 +10,13 @@ import socket
 import subprocess
 import sys
 import threading
+from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives import serialization
 
 from tests import fake_secrets
+from tests.logs_support import json_lines
 from warden.identity.jwt import KeyPair
 
 BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
@@ -70,15 +72,27 @@ def _run_worker(
     return proc.returncode, out
 
 
+def _assert_refused(code: int, out: str, message: str) -> None:
+    """Exit 1, one `worker.config_invalid` holding `message`, and no `worker.started`."""
+    __tracebackhide__ = True  # pytest prints a failing frame's arguments: here, the output
+    lines = json_lines(out)
+    refusals: list[dict[str, Any]] = [
+        line for line in lines if line["event"] == "worker.config_invalid"
+    ]
+    started = sum(line["event"] == "worker.started" for line in lines)
+    counts = (code, len(refusals), started)
+    assert counts == (1, 1, 0)
+    fields_ok = refusals[0]["level"] == "error" and message in refusals[0].get("error", "")
+    assert fields_ok, f"the refusal does not say: {message}"
+
+
 def test_the_worker_refuses_to_start_with_anthropic_and_no_key(
     keys: KeyPair, tmp_path: pathlib.Path
 ) -> None:
     code, out = _run_worker(
         keys, tmp_path, {"WARDEN_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": ""}
     )
-    assert code != 0
-    assert "ANTHROPIC_API_KEY is not set" in out
-    assert "waiting for tasks" not in out
+    _assert_refused(code, out, "ANTHROPIC_API_KEY is not set")
 
 
 def test_the_worker_refuses_an_unpriced_model(keys: KeyPair, tmp_path: pathlib.Path) -> None:
@@ -92,10 +106,9 @@ def test_the_worker_refuses_an_unpriced_model(keys: KeyPair, tmp_path: pathlib.P
             "WARDEN_MODEL": "claude-not-priced",
         },
     )
-    assert code != 0
-    assert "claude-not-priced" in out
-    assert key not in out
-    assert "waiting for tasks" not in out
+    _assert_refused(code, out, "claude-not-priced")
+    leaked = out.count(key)
+    assert leaked == 0
 
 
 def test_the_worker_refuses_a_script_with_a_real_provider(
@@ -108,10 +121,10 @@ def test_the_worker_refuses_a_script_with_a_real_provider(
         "--script",
         str(DEMO_SCRIPT),
     )
-    assert code != 0
-    assert (
-        "--script replays a FakeProvider script and needs WARDEN_PROVIDER=fake (got anthropic)"
-        in out
+    _assert_refused(
+        code,
+        out,
+        "--script replays a FakeProvider script and needs WARDEN_PROVIDER=fake (got anthropic)",
     )
 
 
@@ -132,21 +145,32 @@ def test_the_worker_announces_its_provider(keys: KeyPair, tmp_path: pathlib.Path
         stderr=subprocess.STDOUT,
         text=True,
     )
-    # readline() blocks, and a worker that runs but never prints the line (text renamed, print
+    # readline() blocks, and a worker that runs but never logs the line (event renamed, call
     # dropped) would block it forever. The timer kills the process after 30 s, which closes the
     # pipe: readline() then returns "" and the assertion below fails cleanly instead of hanging.
     watchdog = threading.Timer(30, proc.kill)
     watchdog.start()
     try:
         assert proc.stdout is not None
-        line = ""
+        read: list[str] = []
         while True:
             line = proc.stdout.readline()
-            if not line or "waiting for tasks" in line:
+            read.append(line)
+            if not line or "worker.started" in line:
                 break
-        assert "waiting for tasks" in line, f"never announced; last line: {line!r}"
-        assert "provider=fake" in line
-        assert "spend cap US$ 3.50" in line
+        announced = "worker.started" in read[-1]
+        assert announced, f"never announced; {len(read) - 1} lines read"
+        started = json_lines("".join(read))[-1]
+        fields_ok = (
+            started["event"] == "worker.started"
+            and started["level"] == "info"
+            and started.get("logger") == "warden.core.worker"
+            and started.get("provider") == "fake"
+            and started.get("spend_cap_usd") == "3.50"
+            and bool(started.get("worker_id"))
+            and "model" not in started
+        )
+        assert fields_ok
     finally:
         watchdog.cancel()
         proc.kill()

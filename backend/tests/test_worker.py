@@ -23,6 +23,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from tests.logs_support import JsonLogs, event_counts
 from warden.core import queue
 from warden.core.loop import Budget
 from warden.core.worker import (
@@ -300,6 +301,7 @@ async def test_the_janitor_discards_only_tasks_it_sees_terminal(
     _empty_tasks_and_users: None,
     session: AsyncSession,
     session_factory: async_sessionmaker[AsyncSession],
+    json_logs: JsonLogs,
 ) -> None:
     import docker as docker_sdk
 
@@ -348,6 +350,12 @@ async def test_the_janitor_discards_only_tasks_it_sees_terminal(
         assert exists(missing_task_id), "a task this database does not know is not ours"
         assert exists(live_task.id), "a WAITING_APPROVAL task's volume must survive a resume"
         assert client.volumes.list(filters={"label": "warden.task=not-a-uuid"})
+        # By label: the daemon is shared and may hold other hand-made volumes.
+        foreign = sum(
+            line["event"] == "worker.janitor_foreign_volume" and line.get("label") == "not-a-uuid"
+            for line in json_logs.lines()
+        )
+        assert foreign == 1, f"{foreign} lines: {event_counts(json_logs.text)}"
     finally:
         for volume in volumes:
             with contextlib.suppress(docker_sdk.errors.NotFound, docker_sdk.errors.APIError):
@@ -355,7 +363,9 @@ async def test_the_janitor_discards_only_tasks_it_sees_terminal(
 
 
 async def test_the_janitor_survives_an_unreachable_docker_daemon(
-    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    json_logs: JsonLogs,
 ) -> None:
     """A Docker hiccup in the janitor must not kill the worker: `run_forever` calls it at
     start and every JANITOR_INTERVAL_SECONDS, so an idle worker that used to ride out a
@@ -371,3 +381,6 @@ async def test_the_janitor_survives_an_unreachable_docker_daemon(
     except Exception as exc:
         escaped = exc
     assert escaped is None, f"the janitor let {escaped!r} escape; run_forever dies with it"
+    failures = [line for line in json_logs.lines() if line["event"] == "worker.janitor_failed"]
+    reported = [(line.get("stage"), bool(line.get("error_type"))) for line in failures]
+    assert reported == [("list_volumes", True)], f"{event_counts(json_logs.text)}"

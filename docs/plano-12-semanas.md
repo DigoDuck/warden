@@ -82,7 +82,7 @@
 
 - [x] `UPDATE audit_log SET ...` como `warden_app` falha por permissão (teste de integração) (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
 - [x] teste adultera uma linha via superuser e `/audit/verify` aponta o índice quebrado (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
-- [ ] `grep` em logs e em `task_events` não encontra o token do GitHub (pendente, ver `docs/auditoria-semanas-1-5.md`)
+- [x] `grep` em logs e em `task_events` não encontra o token do GitHub (logs de processo: `backend/tests/test_process_logs.py`)
 
 ---
 

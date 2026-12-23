@@ -43,6 +43,7 @@ from warden.core.loop import (
     Budget,
 )
 from warden.core.worker import POLICY_FILE, TERMINAL_STATUSES, WORKSPACE, Worker
+from warden.identity import broker
 from warden.metrics.summary import read_runs
 from warden.models import Evidence, Task, Verdict
 from warden.policy.engine import load_policy
@@ -59,6 +60,7 @@ from warden.sandbox.docker import (
     discard_workspace_volume,
     workspace_volume_name,
 )
+from warden.telemetry import configure_logging
 from warden.tools.sandboxed import truncate_output
 
 from evals import runner
@@ -453,15 +455,17 @@ def _git_sha() -> str:
 
 
 def _print_result(result: ItemResult) -> None:
+    # An exception's message or a test's output: nothing has redacted it yet.
+    detail = broker.redact(result.detail)
     if result.state != "done":
-        print(f"[{result.state.upper():<4}] {result.id} - {result.detail}")
+        print(f"[{result.state.upper():<4}] {result.id} - {detail}")
         return
     verdict = "success" if result.success else f"FAIL ({result.failure_category})"
     print(
         f"[{'PASS' if result.success else 'FAIL'}] {result.id} {verdict} "
         f"task={result.status} hidden={'pass' if result.hidden_passed else 'fail'} "
         f"cost=${result.cost_usd:.4f} iters={result.iterations} "
-        f"escaped_defect={result.escaped_defect} - {result.detail}"
+        f"escaped_defect={result.escaped_defect} - {detail}"
     )
 
 
@@ -580,4 +584,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # stderr: stdout is the scoreboard. Here and not in main(), which the tests call in
+    # process, where a handler left on the root would outlive their capture stream.
+    configure_logging(stream=sys.stderr)
     sys.exit(main())

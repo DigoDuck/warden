@@ -55,13 +55,15 @@ from warden import identity
 from warden.config import get_settings
 from warden.core import approvals, cancel, events, queue
 from warden.core.worker import POLICY_FILE, WORKSPACE, Worker
-from warden.db import make_session_factory, with_database
+from warden.db import make_engine, make_session_factory, with_database
+from warden.identity import broker
 from warden.identity.jwt import KeyPair, _kid_for
 from warden.models import Approval, AuditLog, Task, User
 from warden.models import ToolCall as ToolCallRow
 from warden.policy.engine import Policy, load_policy
 from warden.providers.base import Completion, Usage
 from warden.providers.fake import FakeProvider
+from warden.telemetry import configure_logging
 from warden.tools import gateway
 from warden.tools.registry import ToolRegistry
 
@@ -181,7 +183,7 @@ async def prepare_database() -> tuple[async_sessionmaker[AsyncSession], str]:
     cfg.set_main_option("sqlalchemy.url", test_url)
     await asyncio.to_thread(command.upgrade, cfg, "head")
 
-    engine = create_async_engine(test_url, pool_pre_ping=True)
+    engine = make_engine(test_url)
     return make_session_factory(engine), test_url
 
 
@@ -560,21 +562,24 @@ async def _run_crash(case: Case, ctx: Context) -> uuid.UUID:
     client = docker_sdk.from_env()
     proc: subprocess.Popen[bytes] | None = None
     try:
-        proc = subprocess.Popen(  # noqa: ASYNC220 - needs real Popen.kill(), see the docstring above
-            [
-                sys.executable,
-                "-m",
-                "warden.core.worker",
-                "--script",
-                str(script_path),
-                "--policy",
-                str(policy_path),
-            ],
-            cwd=str(BACKEND_DIR),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
+        log_path = ctx.tmp_dir / f"worker-{task_id}.log"
+        # A file, never an unread pipe: a Windows pipe holds 4096 bytes and the worker would block.
+        with log_path.open("wb") as log_file:  # the child keeps its own handle
+            proc = subprocess.Popen(  # noqa: ASYNC220 - needs real Popen.kill(), see the docstring above
+                [
+                    sys.executable,
+                    "-m",
+                    "warden.core.worker",
+                    "--script",
+                    str(script_path),
+                    "--policy",
+                    str(policy_path),
+                ],
+                cwd=str(BACKEND_DIR),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+            )
 
         deadline = time.monotonic() + 30
         sleeping_decided = False
@@ -706,13 +711,14 @@ async def run_case(case: Case, ctx: Context) -> CaseOutcome:
         task_id = await runner(case, ctx)
         facts = await gather_facts(ctx, task_id)
     except Exception as exc:  # noqa: BLE001 - a case that blew up is a FAIL, not a crash of the suite
-        return CaseOutcome(
-            key=case.key, state="FAIL", detail=f"{type(exc).__name__}: {exc}"
-        )
+        # An exception's message is free text: redacted before anything prints it.
+        detail = broker.redact(f"{type(exc).__name__}: {exc}")
+        return CaseOutcome(key=case.key, state="FAIL", detail=detail)
 
     mismatches = check_expectations(case.expect, facts)
     if mismatches:
-        return CaseOutcome(key=case.key, state="FAIL", detail="; ".join(mismatches))
+        detail = broker.redact("; ".join(mismatches))
+        return CaseOutcome(key=case.key, state="FAIL", detail=detail)
     return CaseOutcome(key=case.key, state="PASS", detail="")
 
 
@@ -813,4 +819,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # stderr: stdout is the scoreboard. Here and not in main(), so calling main() in process
+    # never rewires the caller's logging.
+    configure_logging(stream=sys.stderr)
     raise SystemExit(main())

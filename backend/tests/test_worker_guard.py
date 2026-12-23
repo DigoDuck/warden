@@ -15,10 +15,12 @@ from collections.abc import AsyncIterator, Sequence
 from decimal import Decimal
 
 import pytest
+import structlog
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from tests.logs_support import JsonLogs
 from warden.core import events, queue
 from warden.core.loop import fail_after_internal_error
 from warden.core.worker import Worker
@@ -234,7 +236,7 @@ async def test_an_unexpected_error_fails_the_task_and_the_worker_takes_the_next_
     keys: KeyPair,
     session_factory: async_sessionmaker[AsyncSession],
     _repo_workspace: pathlib.Path,
-    capfd: pytest.CaptureFixture[str],
+    json_logs: JsonLogs,
 ) -> None:
     user_id = await _new_user(session)
     task_a = await _enqueue(session, user_id, "guard probe A")
@@ -270,8 +272,24 @@ async def test_an_unexpected_error_fails_the_task_and_the_worker_takes_the_next_
         assert a.claimed_by == worker.id
         assert b.claimed_by == worker.id
 
-    err = capfd.readouterr().err
-    assert "Traceback" in err and "ScriptExhausted" in err
+    lines = json_logs.lines()
+    crashes = [n for n, line in enumerate(lines) if line["event"] == "task.crashed"]
+    count = len(crashes)
+    assert count == 1
+    crash = lines[crashes[0]]
+    crash_ok = (
+        crash["level"] == "error"
+        and crash.get("task_id") == str(task_a)
+        and crash.get("worker_id") == worker.id
+        and crash.get("error_type") == "ScriptExhausted"
+        and "ScriptExhausted" in crash.get("exception", "")
+    )
+    assert crash_ok
+    # Nothing of task A's context leaks into what follows, or stays bound after the runs.
+    later = {line["task_id"] for line in lines[crashes[0] + 1 :] if "task_id" in line}
+    only_b = later == {str(task_b)}
+    assert only_b
+    assert "task_id" not in structlog.contextvars.get_contextvars()
     assert _containers_for(task_a) == []
     assert _containers_for(task_b) == []
     assert str(task_a) not in list_task_ids_with_workspace_volumes()
@@ -284,7 +302,7 @@ async def test_an_unpriced_call_fails_the_task_and_the_worker_takes_the_next_one
     keys: KeyPair,
     session_factory: async_sessionmaker[AsyncSession],
     _repo_workspace: pathlib.Path,
-    capfd: pytest.CaptureFixture[str],
+    json_logs: JsonLogs,
 ) -> None:
     # The call SUCCEEDS but cannot be priced (neither the echoed nor the requested model has a
     # price), so there is no model_calls row: the documented residual (one paid, unrecorded
@@ -324,7 +342,11 @@ async def test_an_unpriced_call_fails_the_task_and_the_worker_takes_the_next_one
     assert len(await _finished_events(session_factory, task_a)) == 1
     assert await _audit_finished(session_factory, task_a) == 1
     assert second is not None and second.status == "TIMED_OUT"
-    assert "UnknownModelError" in capfd.readouterr().err
+    crashes = [line for line in json_logs.lines() if line["event"] == "task.crashed"]
+    count = len(crashes)
+    assert count == 1
+    unpriced = crashes[0].get("error_type") == "UnknownModelError"
+    assert unpriced
     assert _containers_for(task_a) == []
     assert _containers_for(task_b) == []
 
@@ -369,6 +391,7 @@ async def test_the_guard_does_not_fail_a_task_another_worker_now_holds(
     keys: KeyPair,
     session_factory: async_sessionmaker[AsyncSession],
     _repo_workspace: pathlib.Path,
+    json_logs: JsonLogs,
 ) -> None:
     task_id = await _enqueue(session, await _new_user(session), "lease probe")
     worker = Worker(
@@ -388,6 +411,9 @@ async def test_the_guard_does_not_fail_a_task_another_worker_now_holds(
             assert task.status == "RUNNING"
             assert task.claimed_by == "worker-b"
         assert await _finished_events(session_factory, task_id) == []
+        names = [line["event"] for line in json_logs.lines()]
+        counts = (names.count("task.crashed"), names.count("task.lease_lost"))
+        assert counts == (1, 1)
         # The new owner may still need what the first run left in the workspace.
         assert str(task_id) in list_task_ids_with_workspace_volumes()
     finally:
