@@ -62,6 +62,18 @@ def test_redact_finds_a_distinctive_shape_whatever_sits_left_of_it(left: str, se
     assert result == f"before{left}[redacted] after"
 
 
+@pytest.mark.parametrize("left", _ESCAPES.values(), ids=_ESCAPES.keys())
+def test_redact_finds_a_plain_sk_key_right_after_an_escape(left: str) -> None:
+    """`sk-` alone is the one prefix that ordinary words contain (`task-`, `disk-`), so its rule
+    keeps a left guard. The guard must still see through an escape: the `n` of a `\\n` is the
+    end of an escape sequence, not the middle of a word."""
+    key = fake_secrets.openai_style_key()
+
+    result = broker.redact(f"before{left}{key} after", settings=_NOTHING_CONFIGURED)
+
+    assert result == f"before{left}[redacted] after"
+
+
 def test_redact_replaces_a_pem_block_that_was_cut_short() -> None:
     """Output is truncated before it is stored, so the END line is often missing. Leaving the
     body because the footer is gone would defeat the detector on exactly the long outputs."""
@@ -83,6 +95,15 @@ def test_redact_replaces_a_pem_block_that_was_cut_short() -> None:
         "ghp_short",
         "eyJ is how base64 JSON starts",
         "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+        # Words that end in `sk`, including right after an escape: the guard on the plain `sk-`
+        # rule may learn what an escape is, it may not stop telling a word from a key.
+        "flask-sqlalchemy-migrations-helper-package",
+        "ask-me-anything-about-this-topic-today",
+        "first line\\ntask-5f0e9c1a-77aa-4c7e-9a0e-3d2f4b1c9e55",
+        "see%20disk-usage-statistics-for-the-whole-workspace",
+        # Unguarded prefixes inside ordinary identifiers, too short to be a credential.
+        "laughs_at_every_snake_case_name_in_this_module",
+        "sk-ant-short",
     ],
 )
 def test_redact_leaves_ordinary_text_alone(text: str) -> None:

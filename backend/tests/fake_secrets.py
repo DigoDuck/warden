@@ -22,6 +22,10 @@ def anthropic_key() -> str:
     return "sk" + "-ant-" + "api03-" + "Qz8Lm2Vn5Bx7Cr4Dt1Fy6Gu9Hi3Jo0Kp"
 
 
+def openai_style_key() -> str:
+    return "sk" + "-" + "Qz8Lm2Vn5Bx7Cr4Dt1Fy6Gu9Hi3Jo0KpAb12Cd34Ef56Gh78"
+
+
 def aws_access_key() -> str:
     return "AK" + "IA" + "IOSFODNN7EXAMPLE"
 
