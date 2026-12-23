@@ -164,6 +164,7 @@ def test_the_worker_announces_its_provider(keys: KeyPair, tmp_path: pathlib.Path
         fields_ok = (
             started["event"] == "worker.started"
             and started["level"] == "info"
+            and started.get("logger") == "warden.core.worker"
             and started.get("provider") == "fake"
             and started.get("spend_cap_usd") == "3.50"
             and bool(started.get("worker_id"))

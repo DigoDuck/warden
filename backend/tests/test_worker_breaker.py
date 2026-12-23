@@ -336,6 +336,9 @@ async def test_a_real_worker_exits_non_zero_after_three_crashes_and_leaves_the_r
         assert same_tasks
         with_cause = sum("ScriptExhausted" in c.get("exception", "") for c in crashes)
         assert with_cause == 3
+        # The module's name, although `python -m` runs it as `__main__`.
+        named = sum(line.get("logger") == "warden.core.worker" for line in [trip, *crashes])
+        assert named == 4
         last_worker_event = [e["event"] for e in lines if e["event"].startswith("worker.")][-1]
         assert last_worker_event == "worker.stopped"
         for task_id in task_ids:
