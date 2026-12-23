@@ -53,10 +53,13 @@ from warden.sandbox.docker import (
     discard_workspace_volume,
     list_task_ids_with_workspace_volumes,
 )
+from warden.telemetry import get_logger
 from warden.tools.registry import ToolRegistry
 from warden.tools.sandboxed import build_publish_registry, build_registry
 from warden.verify.reviewer import ProviderReviewer, Reviewer
 from warden.verify.runner import EvidenceCollector, Verifier
+
+log = get_logger(__name__)
 
 # Where the first claim of a task keeps the id of its root span, next to `tasks.trace_id`
 # (ADR-033). A later claim hangs its own `task.run` under it, which is how one task stays one trace.
@@ -435,6 +438,9 @@ class Worker:
         before trying again, which is what turns a downed database (seen for real when Docker
         Desktop restarts) into a worker that keeps polling instead of one that dies.
         """
+        return await self._run_once()
+
+    async def _run_once(self) -> RunResult | None:
         # Fail closed (ADR-035 D10): checked before the claim, so the task after the third crash
         # is never touched and stays QUEUED for a human to look at. Here and not in
         # `run_forever` so that no caller looping on `run_once` can walk around it. The count
