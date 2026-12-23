@@ -192,7 +192,7 @@ def _capture_warnings() -> None:
     # keeping whatever hook is current unless it is logging's own.
     current = warnings.showwarning
     logging.captureWarnings(False)
-    if current.__module__ != "logging":
+    if getattr(current, "__module__", None) != "logging":
         warnings.showwarning = current
     logging.captureWarnings(True)
 
@@ -202,6 +202,9 @@ def configure_logging(level: str | None = None, *, stream: TextIO | None = None)
 
     `level` defaults to the `WARDEN_LOG_LEVEL` setting and `stream` to the current `sys.stdout`.
     """
+    # First: an invalid setting raises here, before anything has been touched. After the handler
+    # is installed it would leave the process half configured.
+    resolved_level = level or get_settings().warden_log_level
     handler = JsonLineHandler(stream or sys.stdout)
     handler.setFormatter(
         structlog.stdlib.ProcessorFormatter(
@@ -211,7 +214,7 @@ def configure_logging(level: str | None = None, *, stream: TextIO | None = None)
     handler.addFilter(_above_quiet_floor)
     root = logging.getLogger()
     root.handlers = [handler]
-    root.setLevel(level or get_settings().warden_log_level)
+    root.setLevel(resolved_level)
     # uvicorn installs private plain-text handlers and stops propagation before it imports the
     # app: undo both so its lines (access lines carry query strings) go through the redaction.
     for name in _UVICORN_LOGGERS:
