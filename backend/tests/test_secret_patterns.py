@@ -43,12 +43,18 @@ def test_redact_replaces_a_credential_by_its_shape(secret: str) -> None:
 _ESCAPES = {
     "repr newline": "\\n",
     "repr tab": "\\t",
+    "repr carriage return": "\\r",
+    "json backspace": "\\b",
+    "json form feed": "\\f",
     "repr hex escape": "\\x1b",
     "repr unicode escape": "\\u003d",
     "percent-encoded space": "%20",
     "percent-encoded equals": "%3D",
     "ansi colour reset": "\x1b[0m",
     "ansi colour with parameters": "\x1b[1;31m",
+    "ansi reset without parameters": "\x1b[m",
+    # What GNU `grep --color` writes around a match: a colour, then "erase to end of line".
+    "ansi erase line after a colour": "\x1b[01;31m\x1b[K",
 }
 _GLUED = {"underscore": "TOKEN_", "letter": "x", "digit": "7"}
 
@@ -57,8 +63,9 @@ _GLUED = {"underscore": "TOKEN_", "letter": "x", "digit": "7"}
 @pytest.mark.parametrize("left", (_ESCAPES | _GLUED).values(), ids=(_ESCAPES | _GLUED).keys())
 def test_redact_finds_a_distinctive_shape_whatever_sits_left_of_it(left: str, secret: str) -> None:
     """A stack trace quotes a message with `%r`, uvicorn logs a query string as it arrived, a
-    tool colours its output: none of that may hide a token. These prefixes do not occur in
-    ordinary text, so nothing about the left neighbour is needed to recognise them."""
+    tool colours its output: none of that may hide a token. These prefixes followed by their
+    minimum length are rare enough in ordinary text that the rules look at nothing on the
+    left."""
     result = broker.redact(f"before{left}{secret} after", settings=_NOTHING_CONFIGURED)
 
     assert result == f"before{left}[redacted] after"
@@ -120,9 +127,19 @@ def test_redact_stays_fast_on_a_long_run_that_only_looks_like_a_jwt(unit: str) -
         "ask-me-anything-about-this-topic-today",
         "first line\\ntask-5f0e9c1a-77aa-4c7e-9a0e-3d2f4b1c9e55",
         "see%20disk-usage-statistics-for-the-whole-workspace",
-        # Unguarded prefixes inside ordinary identifiers, too short to be a credential.
-        "laughs_at_every_snake_case_name_in_this_module",
-        "sk-ant-short",
+        # `\a` is not an escape that repr or JSON writes; it is how a Windows path enters a
+        # folder whose name starts with `a`.
+        "C:\\repos\\ask-me-anything-about-this-topic",
+        # `sk-ant-` alone is not an Anthropic key: Ant Design is a library people name things
+        # after. Only the full `sk-ant-<type><version>-` form goes unguarded.
+        "feat/task-ant-design-table-migration",
+        # Unguarded prefixes inside ordinary names, each short of its rule's minimum length.
+        "laughs_" + "a1" * 14 + "a",
+        "github_pat_token_name",
+        "sk-ant-api03-tooshort",
+        "eyJhbGci.eyJzdWIi.c2ln",
+        # Exactly 16 characters after the AWS prefix: a longer upper-case run is something else.
+        fake_secrets.aws_access_key() + "EXTRA",
     ],
 )
 def test_redact_leaves_ordinary_text_alone(text: str) -> None:
