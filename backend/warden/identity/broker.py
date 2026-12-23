@@ -47,19 +47,29 @@ _MIN_REDACTABLE_LENGTH = 8
 # and span attributes are an allow-list of keys on top of this (telemetry/tracing.py).
 #
 # Each pattern is anchored on a distinctive prefix plus a minimum length, so ordinary words and
-# ids do not match: `disk-usage-...` must not trip the `sk-` rule (hence the lookbehind).
+# ids do not match.
+#
+# None of them looks at what sits LEFT of the prefix, with one exception below. A left guard
+# (`\b`, a lookbehind) is not part of a credential's shape, it is a false-positive filter, and
+# it fails open: the text reaching `redact` is often escaped, and an escape ends in a letter or a
+# digit (`\n` from a `%r`, `%20` from a URL, the `m` that closes a colour code), which a
+# word-based guard reads as "middle of a word" and skips the token. So the guard stays only
+# where a real false positive needs it (ADR-037).
 SECRET_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(pattern)
     for pattern in (
         # GitHub: classic/OAuth/user/server/refresh tokens, then fine-grained personal tokens.
-        r"\bgh[pousr]_[A-Za-z0-9]{30,}",
-        r"\bgithub_pat_[A-Za-z0-9_]{40,}",
-        # Anthropic (`sk-ant-...`) and OpenAI-style (`sk-...`) keys.
+        r"gh[pousr]_[A-Za-z0-9]{30,}",
+        r"github_pat_[A-Za-z0-9_]{40,}",
+        # Anthropic. Its own rule because `sk-ant-` is distinctive and plain `sk-` is not.
+        r"sk-ant-[A-Za-z0-9_-]{20,}",
+        # OpenAI-style (`sk-...`) keys. The one guarded rule: `disk-usage-...` and
+        # `task-<uuid>` contain `sk-` followed by twenty characters of the same alphabet.
         r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}",
         # AWS access key id: fixed prefix, then exactly 16 upper-case alphanumerics.
-        r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+        r"(?:AKIA|ASIA)[0-9A-Z]{16}\b",
         # A JWT: header and payload are base64url JSON, which always starts with `eyJ` ("{\"").
-        r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}",
+        r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}",
         # A PEM private key, up to its END line or, when the text was truncated before it
         # (stored output is capped), to the end of the string: a cut footer must not save the body.
         r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
