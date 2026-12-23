@@ -55,15 +55,19 @@ _MIN_REDACTABLE_LENGTH = 8
 # by plain concatenation, or behind an escape syntax missing here, still passes (ADR-037).
 _NOT_MID_WORD = (
     r"(?:(?<![A-Za-z0-9])"  # start of text, space, punctuation
-    r"|(?<=\\[abfnrtv])"  # \n, \t and the other one-letter escapes of repr and JSON
+    # The one-letter escapes a producer really writes: \n \r \t (repr and JSON), \b \f (JSON).
+    # Not \a or \v: nothing writes them, and `C:\repos\ask-...` is an ordinary Windows path.
+    r"|(?<=\\[bfnrt])"
     r"|(?<=\\x[0-9A-Fa-f]{2})"  # \x1b
     r"|(?<=\\u[0-9A-Fa-f]{4})"  # \u003d
     r"|(?<=%[0-9A-Fa-f]{2})"  # percent-encoding in a URL: %20, %3D
-    r"|(?<=[\[0-9]m))"  # the `m` that closes an ANSI colour code: ESC[0m, ESC[1;31m
+    # The end of an ANSI sequence: the `m` of a colour (ESC[m, ESC[0m, ESC[1;31m) and the `K`
+    # that GNU `grep --color` writes after every colour change (ESC[K).
+    r"|(?<=[\[0-9][mK]))"
 )
 
 # Each pattern is anchored on a distinctive prefix plus a minimum length, so ordinary words and
-# ids do not match.
+# ids rarely match.
 #
 # None of them looks at what sits LEFT of the prefix, with one exception below. A left guard
 # (`\b`, a lookbehind) is not part of a credential's shape, it is a false-positive filter, and
@@ -77,10 +81,13 @@ SECRET_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         # GitHub: classic/OAuth/user/server/refresh tokens, then fine-grained personal tokens.
         r"gh[pousr]_[A-Za-z0-9]{30,}",
         r"github_pat_[A-Za-z0-9_]{40,}",
-        # Anthropic. Its own rule because `sk-ant-` is distinctive and plain `sk-` is not.
-        r"sk-ant-[A-Za-z0-9_-]{20,}",
-        # OpenAI-style (`sk-...`) keys. The one guarded rule: `disk-usage-...` and
-        # `task-<uuid>` contain `sk-` followed by twenty characters of the same alphabet.
+        # Anthropic, in its full form only: a type and a two-digit version, as in
+        # `sk-ant-api03-`. That form is distinctive; bare `sk-ant-` is not
+        # (`task-ant-design-...`), so anything else starting with it falls to the next rule.
+        r"sk-ant-[a-z]+[0-9]{2}-[A-Za-z0-9_-]{20,}",
+        # Every other `sk-...` key (OpenAI-style). The one guarded rule: its alphabet includes
+        # the hyphen, so `disk-usage-...`, `task-<uuid>` and any kebab-case name with a word
+        # ending in `sk` are `sk-` followed by twenty characters of it.
         _NOT_MID_WORD + r"sk-[A-Za-z0-9_-]{20,}",
         # AWS access key id: fixed prefix, then exactly 16 upper-case alphanumerics.
         r"(?:AKIA|ASIA)[0-9A-Z]{16}\b",
