@@ -11,9 +11,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from alembic import command
+from tests import fake_secrets
 from tests.conftest import BACKEND, TEST_DB
+from tests.logs_support import JsonLogs
 from warden.config import get_settings
 from warden.db import with_database
+from warden.telemetry import is_configured
 
 SCRATCH = f"{TEST_DB}_m0010"
 
@@ -154,3 +157,30 @@ async def test_running_migrations_does_not_silence_loggers_that_already_exist(
     finally:
         log.removeHandler(handler)
     assert seen == ["still audible"]
+
+
+async def test_a_migration_in_this_process_keeps_the_log_pipeline(
+    scratch: tuple[Config, AsyncEngine], json_logs: JsonLogs
+) -> None:
+    """The eval runners migrate in process: fileConfig would swap the redacted JSON handler for
+    alembic.ini's plain-text one."""
+    cfg, _ = scratch
+    planted = fake_secrets.github_pat()
+
+    await asyncio.to_thread(command.upgrade, cfg, "head")
+
+    # Checked before the planted value is logged: with the pipeline gone it would be written raw.
+    assert is_configured()
+    assert logging.getLogger().level == logging.DEBUG
+
+    logging.getLogger("warden.providers.pricing").warning("token %s", planted)
+
+    lines = [
+        line for line in json_logs.lines() if line.get("logger") == "warden.providers.pricing"
+    ]
+    count = len(lines)
+    assert count == 1
+    redacted = lines[0]["event"] == "token [redacted]"
+    leaks = json_logs.text.count(planted)
+    assert redacted
+    assert leaks == 0
