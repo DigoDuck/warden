@@ -18,9 +18,10 @@ segredo que `identity/broker.py::redact` saiba reconhecer.** Os limites estão n
 ### D1. Dependência nova: structlog
 
 Só com a stdlib seriam cerca de 100 linhas nossas (formatter JSON, `ContextVar` mais `Filter`,
-redação de `msg`, `args` e `extra`). O structlog dá **uma** cadeia de processadores por onde passam
-os eventos nativos e os registros da stdlib, então a redação é escrita uma vez. Se estiver errado,
-a troca mexe em `telemetry/logs.py` e nas chamadas; os testes continuam, porque olham o JSON.
+redação de `msg`, `args` e `extra`). O structlog dá **um** pipeline por onde passam os eventos
+nativos e os registros da stdlib, então a redação é escrita uma vez. Se estiver errado, a troca mexe
+em `telemetry/logs.py` e nas chamadas; a maioria dos testes continua, porque olha o JSON, e os que
+usam `structlog` direto (contextvars e a prova sem o redator) mudam junto.
 
 ### D2. Um pipeline, redação nas duas cadeias, e um redator que nunca levanta
 
@@ -85,21 +86,25 @@ com tracing ligado e retomada com ele desligado registra os ids do primeiro clai
 
 `merge_contextvars` é o primeiro processador, então linhas de biblioteca também ganham o contexto
 (a thread do exportador não herda, e fica sem). `task_id` é ligado **antes** do `create_task` do
-heartbeat, porque uma task asyncio copia o contexto na criação. `run_once` virou um invólucro fino
-sobre `_run_once`, que desliga o `task_id` ao sair; por isso `worker.crashed` nunca o carrega.
-Rejeitado: mover o corpo para um `_run_claimed`, porque a guarda só está certa onde está.
+heartbeat, porque uma task asyncio copia o contexto na criação. O corpo inteiro de `run_once`,
+com a guarda na mesma posição, passou sem edição para `_run_once`; `run_once` agora é só o
+invólucro, que liga o `worker_id` e desliga o `task_id` ao sair. Por isso `worker.crashed` nunca
+carrega `task_id`. Rejeitado: separar só a parte depois do claim num `_run_claimed`, porque o
+disjuntor, a guarda, o contador e o `finally` dividem esse corpo.
 
 ### D6. Erros engolidos, guarda, disjuntor e o que ainda mata o worker
 
-- Os ramos que engoliam erro em silêncio agora registram WARNING (o rótulo de volume estranho no
-  janitor, DEBUG); o comportamento não muda.
+- Os ramos que engoliam em silêncio erros de banco, de Docker e de lease agora registram WARNING
+  (o rótulo de volume estranho no janitor, DEBUG); o comportamento não muda. Os `_tightened_*`
+  continuam degradando em silêncio, de propósito.
 - **A guarda** troca o `traceback.print_exc()` por `task.crashed`. ERROR e não CRITICAL, porque o
   worker sobrevive. O rollback e o fechamento da tarefa continuam na mesma ordem (ADR-035 D6).
 - **`worker.crash_loop`** é CRITICAL porque o processo para e alguém precisa agir. Sem traceback:
   os três já estão nas linhas `task.crashed`.
 - **`worker.crashed`** é novo: o que escapa da guarda sai em JSON, com código 1, e passa pelo
-  encerramento (os spans são descarregados). O que falha antes de `run_forever` (chave JWT ausente,
-  policy inválida) cai no `excepthook` como `process.uncaught_exception`.
+  encerramento (os spans são descarregados). Uma chave JWT ausente (`load_keys`) ou uma policy
+  inválida (`load_policy`), antes de `run_forever`, caem no `excepthook` como
+  `process.uncaught_exception`.
 - **`hide_parameters=True`** em `db.py::make_engine`: o `str()` de um erro do SQLAlchemy incluía
   os parâmetros, que aqui são payloads de evento, saída de ferramenta e specs. Custa detalhe no
   diagnóstico.
@@ -123,8 +128,9 @@ Rejeitado: mover o corpo para um `_run_claimed`, porque a guarda só está certa
 
 O `print` de um CLI é o resultado do programa. O texto livre que ninguém tinha redigido agora passa
 por `broker.redact`: resumo e motivo em `warden.demo` (redigir e só depois cortar), e o `detail`
-dos dois runners de eval. `demo` e os runners configuram o log no bloco `__main__`, para o stderr,
-e não em `main()`, que os testes podem chamar em processo.
+dos dois runners de eval. Dos programas de linha de comando, só `warden.demo`, `evals/runner.py` e
+`evals/coding.py` configuram o log, no bloco `__main__` e para o stderr, não em `main()`, que os
+testes podem chamar em processo.
 
 ### D9. Como se prova
 
@@ -187,8 +193,12 @@ JWT e chave privada PEM. Ficam de fora:
   pydantic, inclusive um `WARDEN_LOG_LEVEL` inválido, porque `configure_logging()` lê as settings
   antes de instalar os hooks; o processo pai do `make api` com `--reload`, que não importa a
   aplicação; o comando `alembic`; e a mensagem de recusa (`SystemExit`) de um CLI.
+- `api/user_token.py`, `identity/generate_keys.py` e `api/openapi_export.py` não configuram o log:
+  um erro não tratado neles sai como traceback em texto puro, sem redação. O `user_token` abre o
+  banco.
 - Algumas exceções levantadas em finalizador durante o desligamento do interpretador não geram
-  linha nenhuma (observado em 3 de 4 objetos testados): nada vaza, o diagnóstico se perde.
+  linha nenhuma (visto numa sondagem manual durante a revisão, sem teste que o fixe): nada vaza, o
+  diagnóstico se perde.
 - Sem limite de taxa. Com o banco fora do ar, um worker ocioso registra cerca de uma linha por
   segundo (claim); um ocupado, cerca de uma por segundo (cancelamento), mais uma por heartbeat.
 - **Alcance da prova.** O vetor é construído: um provider teria de ecoar uma credencial no campo
@@ -209,5 +219,8 @@ JWT e chave privada PEM. Ficam de fora:
   (`tests/anthropic_stub.py::stub_worker_env`), que roda ela mesma a trava contra chamada paga.
 - **Supera, sem editar aquelas ADRs:** as linhas de texto citadas na ADR-034 e na ADR-035 D10
   (partida, teto e disjuntor) viraram eventos; o "traceback no stderr" da ADR-035 D6 virou a linha
-  JSON `task.crashed` no stdout; e a frase da ADR-035 de que a guarda passaria para um
-  `Worker._run_claimed` não se cumpriu: a guarda não se moveu (D5).
+  JSON `task.crashed` no stdout, e o mesmo vale para o traceback no stderr da ADR-035 D5; a frase
+  da ADR-034 (Implantação) de que um worker sem a migração fica ocioso sem linha de log, porque
+  agora há `worker.claim_failed`; a da ADR-035 D7 de que o `fileConfig` instala seus handlers no
+  processo dos evals, porque pela D11 um processo com o pipeline não o roda mais; e a frase da
+  ADR-035 de que a guarda passaria para um `Worker._run_claimed`, que não se cumpriu (D5).

@@ -68,8 +68,8 @@ config` sem `--quiet`: ele imprime os valores interpolados, a chave inclusive.
 
 **Logs.** `api` e `worker` escrevem um objeto JSON por linha, com os segredos que o redator
 reconhece trocados por `[redacted]`; leia com `docker compose logs --no-log-prefix worker`. O
-`trace_id` das linhas `task.started` e `task.finished` é o mesmo do Jaeger, e `WARDEN_LOG_LEVEL` (padrão `INFO`) define o
-nível ([ADR-036](docs/adr/ADR-036-structured-logs.md)).
+`trace_id` das linhas `task.started` e `task.finished` é o mesmo do Jaeger, e `WARDEN_LOG_LEVEL`
+(padrão `INFO`) define o nível ([ADR-036](docs/adr/ADR-036-structured-logs.md)).
 
 ## Quickstart (desenvolvimento local, com `uv`)
 
