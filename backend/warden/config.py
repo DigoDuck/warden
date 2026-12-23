@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     warden_provider: Literal["fake", "anthropic"] = "fake"
     # Default model of the real provider; same value as providers/anthropic.py::DEFAULT_MODEL.
     warden_model: str = "claude-opus-5-5"
+    # Floor of the process logs (telemetry/logs.py). The libraries listed in QUIET_LIBRARIES
+    # stay at WARNING whatever this says.
+    warden_log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     # Global spend cap over a rolling 24 hours (see core/spend.py). 0 is a kill switch: claim
     # nothing at all. Read once per process, so changing it means restarting api and worker.
     # ge=0 refuses a negative cap (it would never be reached); allow_inf_nan=False refuses
