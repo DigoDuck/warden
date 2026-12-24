@@ -12,6 +12,7 @@ worker prices it with `providers/pricing.py`, exactly as it prices the real API.
 
 import asyncio
 import contextlib
+import dataclasses
 import os
 import pathlib
 import subprocess
@@ -31,7 +32,8 @@ from tests.test_provider_error_worker import _wait_until
 from warden.config import Settings
 from warden.core import queue
 from warden.core.events import read_events
-from warden.core.worker import TERMINAL_STATUSES
+from warden.core.loop import Budget
+from warden.core.worker import TERMINAL_STATUSES, worker_ceiling
 from warden.identity.jwt import KeyPair
 from warden.models import ModelCall, User
 from warden.sandbox.docker import discard_workspace_volume
@@ -44,10 +46,17 @@ def _from_environment() -> Settings:
     return Settings(_env_file=None)  # type: ignore[call-arg]
 
 
-def test_the_default_ceiling_is_the_one_the_published_metrics_were_measured_under() -> None:
-    # evals/coding.py runs every coding_v1 task under US$ 1.00; a product default below what
-    # those tasks cost would publish a success rate the product itself cannot reach.
+def test_the_default_ceiling_is_one_dollar() -> None:
+    # That this equals the ceiling coding_v1 is measured under is pinned where both sides
+    # can be imported: evals/tests/test_coding_checks.py.
     assert Settings.model_fields["warden_task_max_usd"].default == Decimal("1.00")
+
+
+def test_only_the_dollar_ceiling_differs_from_the_loops_own_defaults() -> None:
+    # ADR-038 leaves iterations and the deadline alone on purpose. The process test below
+    # makes a single agent call, so it could not tell if the entry point changed them.
+    settings = Settings(_env_file=None, warden_task_max_usd=Decimal("0.40"))  # type: ignore[call-arg]
+    assert worker_ceiling(settings) == dataclasses.replace(Budget(), max_usd=Decimal("0.40"))
 
 
 def test_the_ceiling_is_read_from_the_environment_as_a_decimal(
