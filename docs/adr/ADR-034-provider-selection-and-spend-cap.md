@@ -165,7 +165,10 @@ nenhuma chamada real foi feita nesta trilha. A trilha 0.5 mede o custo real das 
 
 > **Atualização (ADR-038, dez/2026):** medido na primeira rodada real do `coding_v1`: a maior
 > chamada do agente custou US$ 0,0942 e a maior do reviewer US$ 0,0425. Com `B = 1,00` (o novo
-> padrão de `WARDEN_TASK_MAX_USD`), o pior caso é teto mais US$ 1,14.
+> padrão de `WARDEN_TASK_MAX_USD`) e essas chamadas, a conta dá teto mais US$ 1,14. Isso é o
+> esperado com o que foi medido em 10 tarefas, não um limite. O limite vem do `max_tokens` do
+> adapter (16 000 tokens de saída por chamada, US$ 0,32): com `a` e `r` nesse máximo, é teto
+> mais US$ 1,64, mais o custo de entrada das duas chamadas.
 
 ### D8. O que o usuário vê quando está no teto
 

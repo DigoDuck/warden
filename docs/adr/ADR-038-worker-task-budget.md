@@ -64,8 +64,10 @@ US$ 1,00.**
   worker". Com o teto por tarefa em US$ 1,00 são duas tarefas no limite, ou cerca de seis no custo
   médio medido (US$ 0,30). O padrão do teto diário não foi alterado neste PR.
 - **D7.** O pior caso em 24 horas continua `teto + W * (B + a + r)`. Com `W = 1`, `B = 1,00` e as
-  maiores chamadas medidas (`a = 0,0942`, `r = 0,0425`), dá teto mais US$ 1,14. Antes era uma
-  estimativa a partir da tabela de preços; agora `a` e `r` são medidos, numa rodada de 10 tarefas.
+  maiores chamadas medidas (`a = 0,0942`, `r = 0,0425`), a conta dá teto mais US$ 1,14. Isso é o
+  esperado com o que uma rodada de 10 tarefas mediu, não um limite. O limite vem do `max_tokens`
+  do adapter (16 000 tokens de saída por chamada, US$ 0,32 a US$ 20 por milhão): com `a` e `r`
+  nesse máximo, é teto mais US$ 1,64, mais o custo de entrada das duas chamadas.
 
 ## Alternativas consideradas
 
@@ -84,10 +86,22 @@ chamadas do agente contra o limite de 10, e nada medido pede um prazo. Entra qua
 
 ## Consequências
 
-- Uma tarefa descontrolada pode gastar até US$ 1,00 mais a chamada que cruza o teto, em vez de
-  US$ 0,25. O teto diário continua limitando o total.
-- O teto ainda pode ser ultrapassado por uma chamada: o loop confere `spent > max_usd` depois de
-  cobrar (ADR-034 D7). O valor medido dessa sobra é de até US$ 0,0942.
+- **O que o teto cobre.** O loop confere `spent > max_usd` depois de cobrar cada chamada do
+  agente, sobre o gasto de planner mais agente (ADR-034 D7). Três consequências:
+  - a chamada que cruza o teto é paga inteira. Nenhuma tarefa da rodada medida cruzou o teto,
+    então essa sobra não foi medida; a maior chamada do agente custou US$ 0,0942 e o limite é
+    o `max_tokens` (US$ 0,32 de saída, mais a entrada);
+  - a chamada do reviewer é cobrada por cima e nunca encerra a tarefa por orçamento. Uma
+    tarefa pode terminar `SUCCEEDED` custando mais que o teto;
+  - nada confere o gasto logo depois do plano. Com um teto menor que o custo do planner,
+    ainda acontece uma chamada paga do agente antes do `BUDGET_EXCEEDED`.
+- Uma tarefa descontrolada pode gastar, portanto, até US$ 1,00 mais a chamada que cruza o teto
+  mais a revisão, em vez de US$ 0,25 mais as mesmas duas. O teto diário continua limitando o
+  total.
+- O teto é o do worker na hora do claim. Uma tarefa pausada em aprovação, retomada por um
+  worker que subiu com outro valor, segue sob o valor novo.
+- Não há limite superior: um valor finito absurdo (`1e400`) é aceito e equivale a teto
+  nenhum, como já acontece com o teto diário.
 - **Limite conhecido:** o worker do Compose segue com 10 iterações e sem prazo, enquanto a métrica
   publicada foi medida com 30 iterações e 900 s. Na rodada medida a diferença não mudou nenhum
   resultado; uma tarefa que precise de mais de 10 iterações terminaria `TIMED_OUT` na stack e não
