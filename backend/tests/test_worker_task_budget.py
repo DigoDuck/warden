@@ -33,7 +33,7 @@ from warden.config import Settings
 from warden.core import queue
 from warden.core.events import read_events
 from warden.core.loop import Budget
-from warden.core.worker import TERMINAL_STATUSES, worker_ceiling
+from warden.core.worker import TERMINAL_STATUSES, ceiling_from_settings
 from warden.identity.jwt import KeyPair
 from warden.models import ModelCall, User
 from warden.sandbox.docker import discard_workspace_volume
@@ -56,7 +56,7 @@ def test_only_the_dollar_ceiling_differs_from_the_loops_own_defaults() -> None:
     # ADR-038 leaves iterations and the deadline alone on purpose. The process test below
     # makes a single agent call, so it could not tell if the entry point changed them.
     settings = Settings(_env_file=None, warden_task_max_usd=Decimal("0.40"))  # type: ignore[call-arg]
-    assert worker_ceiling(settings) == dataclasses.replace(Budget(), max_usd=Decimal("0.40"))
+    assert ceiling_from_settings(settings) == dataclasses.replace(Budget(), max_usd=Decimal("0.40"))
 
 
 def test_the_ceiling_is_read_from_the_environment_as_a_decimal(
@@ -172,13 +172,16 @@ async def test_a_real_worker_enforces_the_ceiling_it_was_configured_with(
             """How many of this task's containers still exist once `seconds` have passed
             or none is left, whichever comes first."""
             deadline = asyncio.get_running_loop().time() + seconds
-            while left := client.containers.list(all=True, filters=label):
+            # The low-level call: one request that returns ids. `client.containers.list` lists
+            # and then inspects each container, and the worker removing one in between turns
+            # that second request into a 404.
+            while left := client.api.containers(all=True, filters=label):
                 if asyncio.get_running_loop().time() >= deadline:
                     break
                 for stray in left if remove else ():
-                    # Docker answers 409 while a removal is already in progress.
+                    # Docker answers 409 while a removal is already in progress, 404 after it.
                     with contextlib.suppress(docker_sdk.errors.APIError):
-                        stray.remove(force=True)
+                        client.api.remove_container(stray["Id"], force=True)
                 await asyncio.sleep(0.5)
             return len(left)
 

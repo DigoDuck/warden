@@ -9,10 +9,11 @@ from typing import Any, cast
 
 import pytest
 import yaml
-from warden.config import get_settings
+from warden.config import Settings, get_settings
 from warden.sandbox.docker import Sandbox
 from warden.tools.sandboxed import build_registry
 
+from evals import coding
 from evals import coding_checks as cc
 
 # --------------------------------------------------------------------------------------
@@ -517,3 +518,11 @@ def test_writer_refuses_a_file_without_markers(tmp_path: pathlib.Path) -> None:
         cc.write_coding_metrics(
             doc, [_done(1, success=True, cost="0", latency=1)], **_META
         )
+
+
+def test_the_product_default_ceiling_is_the_one_coding_v1_is_measured_under() -> None:
+    # ADR-038: docs/metrics.md is measured under `coding.DEFAULT_MAX_USD`. A worker started by
+    # `docker compose up` with a lower default would not reach the published success rate.
+    assert (
+        Settings.model_fields["warden_task_max_usd"].default == coding.DEFAULT_MAX_USD
+    )
