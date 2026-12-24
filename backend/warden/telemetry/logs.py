@@ -197,10 +197,24 @@ def _capture_warnings() -> None:
     logging.captureWarnings(True)
 
 
+def _let_stdout_print_anything() -> None:
+    # stdout is where a CLI prints its result, and that result quotes model text. Redirected on
+    # Windows, stdout is cp1252 with the `strict` error handler: one character outside it (a "≥"
+    # in a summary) raised UnicodeEncodeError inside print() and killed a run that had succeeded.
+    # stderr already escapes what it cannot encode; this gives stdout the same handler, so the
+    # character comes out as `\u2265` in whatever encoding the platform chose. A stand-in stream
+    # with no `reconfigure` (a test double) is left alone.
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="backslashreplace")
+
+
 def configure_logging(level: str | None = None, *, stream: TextIO | None = None) -> None:
     """Make this process write every log line as redacted JSON. Safe to call again.
 
     `level` defaults to the `WARDEN_LOG_LEVEL` setting and `stream` to the current `sys.stdout`.
+    Every entry point calls this once, so it is also where stdout stops being able to kill the
+    process on a character it cannot encode.
     """
     # First: an invalid setting raises here, before anything has been touched. After the handler
     # is installed it would leave the process half configured.
@@ -222,6 +236,7 @@ def configure_logging(level: str | None = None, *, stream: TextIO | None = None)
         logger.handlers = []
         logger.propagate = True
     _capture_warnings()
+    _let_stdout_print_anything()
     sys.excepthook = _log_uncaught
     threading.excepthook = _log_uncaught_in_thread
     sys.unraisablehook = _log_unraisable

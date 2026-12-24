@@ -27,7 +27,7 @@
 
 **Pronto quando:**
 - [x] `make demo-fake` roda uma tarefa com FakeProvider e imprime os eventos do DB (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
-- [ ] `make demo` com `ANTHROPIC_API_KEY` executa "liste os arquivos e resuma o projeto" e grava `model_calls` com tokens e custo em USD (pendente, ver `docs/auditoria-semanas-1-5.md`)
+- [x] `make demo` com `ANTHROPIC_API_KEY` executa "liste os arquivos e resuma o projeto" e grava `model_calls` com tokens e custo em USD (rodada real de 2026-12-23: tarefa `SUCCEEDED`, 5 linhas em `model_calls`, 12.462 tokens de entrada, 2.658 de saída, US$ 0,103008)
 - [x] CI verde no primeiro PR (auditoria 03/10: `docs/auditoria-semanas-1-5.md`)
 
 **Risco da semana:** gastar tempo em estrutura de pastas. Copie o layout do briefing e siga.
@@ -160,7 +160,7 @@
 
 **Pronto quando:**
 - [ ] 12/12 behavioral evals passam no CI, custo zero
-- [ ] `coding_v1` rodado com Claude: success rate, custo por tarefa e categorias de falha em `docs/metrics.md`
+- [x] `coding_v1` rodado com Claude: success rate, custo por tarefa e categorias de falha em `docs/metrics.md` (rodada de 2026-12-24: 8 de 10, US$ 0,2990 por tarefa, 0 escaped defects)
 - [ ] checklist do MVP completa; tag `v0.1.0`
 - [ ] journal das 6 semanas escrito
 

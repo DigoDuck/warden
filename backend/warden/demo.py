@@ -43,9 +43,10 @@ POLICY = REPO_ROOT / "policies" / "default.yaml"
 
 SPEC = "List the files in this repository and summarise what the project does."
 
-# Deliberately low. The demo task against a four-endpoint repo should cost well under a
-# cent; if a run gets near this ceiling something is wrong, and the ceiling is what turns
-# that into a visible failure rather than an invoice.
+# Deliberately low. The first real run of this task (2026-12-23, claude-opus-5-5 at effort
+# `high`: planner, three agent calls, reviewer) cost $0.10; if a run gets near this ceiling
+# something is wrong, and the ceiling is what turns that into a visible failure rather than an
+# invoice.
 DEMO_BUDGET = Budget(max_iterations=8, max_usd=Decimal("0.25"))
 
 
