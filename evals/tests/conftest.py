@@ -13,8 +13,11 @@ def pytest_configure(config):
     # Same pins as backend/tests/conftest.py, which `pytest evals/tests` never loads. The .env
     # file holds the owner's real provider and key; environment variables beat .env, and the
     # subprocess workers the evals start inherit os.environ, so this keeps the suite on the
-    # free provider. The cap is high because the cap is not what these tests are about.
+    # free provider. The cap is high because the cap is not what these tests are about. The
+    # per-task ceiling cannot end a fake-provider task (its usage is zero); it is pinned so
+    # that the two lists stay the same.
     os.environ["WARDEN_PROVIDER"] = "fake"
     os.environ["ANTHROPIC_API_KEY"] = ""
     os.environ["WARDEN_DAILY_SPEND_CAP_USD"] = "1000000"
+    os.environ["WARDEN_TASK_MAX_USD"] = "1.00"
     get_settings.cache_clear()

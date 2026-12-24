@@ -29,7 +29,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from warden import telemetry
-from warden.config import get_settings
+from warden.config import Settings, get_settings
 from warden.core import cancel, events, queue, spend
 from warden.core.loop import (
     INTERNAL_ERROR_REASON_PREFIX,
@@ -155,6 +155,16 @@ def _tightened_seconds(ceiling: float | None, value: Any) -> float | None:
     if not math.isfinite(parsed) or parsed <= 0:
         return ceiling
     return parsed if ceiling is None else min(ceiling, parsed)
+
+
+def ceiling_from_settings(settings: Settings) -> Budget:
+    """The per-task ceiling of a worker started from the command line (ADR-038).
+
+    Only `max_usd` comes from the environment (`WARDEN_TASK_MAX_USD`); iterations and the
+    deadline keep the loop's own defaults, on purpose. A task's budget is merged into this
+    one per claim (`merge_budget`) and can only narrow it.
+    """
+    return Budget(max_usd=settings.warden_task_max_usd)
 
 
 def merge_budget(worker_ceiling: Budget, task_budget: object) -> Budget:
@@ -731,6 +741,7 @@ async def main() -> int:  # pragma: no cover - process entry point
         WORKSPACE,
         keys,
         daily_spend_cap_usd=settings.warden_daily_spend_cap_usd,
+        budget=ceiling_from_settings(settings),
     )
     # For the lines outside `run_once`: startup, the janitor, a crash and the shutdown.
     structlog.contextvars.bind_contextvars(worker_id=worker.id)
@@ -745,6 +756,7 @@ async def main() -> int:  # pragma: no cover - process entry point
         "worker.started",
         provider=settings.warden_provider,
         spend_cap_usd=str(settings.warden_daily_spend_cap_usd),
+        task_max_usd=str(settings.warden_task_max_usd),
         **model,
     )
     exit_code = 0

@@ -48,14 +48,19 @@ WARDEN_PROVIDER=anthropic
 # só o worker recebe a chave
 ANTHROPIC_API_KEY=...
 WARDEN_DAILY_SPEND_CAP_USD=2.00
+# teto por tarefa para planner e agente (a revisão é cobrada por cima); a tarefa só reduz
+WARDEN_TASK_MAX_USD=1.00
 ```
 
 O teto vale para as **últimas 24 horas** (janela deslizante), somando todas as tarefas. Atingido o
 teto, `POST /tasks` responde 429 e a UI avisa que a tarefa não foi criada; as tarefas que já
 estavam na fila esperam, e voltam a ser pegas quando a janela libera ou o teto sobe. Mudar o teto
 pede `docker compose up -d` (um `restart` não relê o `.env`). `docker compose logs worker` mostra
-o provider (e o modelo, quando é o real) e o teto na partida, e uma linha quando o worker entra ou
-sai do estado de teto. Um erro do provider termina a tarefa como `FAILED`, com o motivo na linha do
+o provider (e o modelo, quando é o real) e os dois tetos na partida, e uma linha quando o worker
+entra ou sai do estado de teto. Quando o gasto de planner e agente passa de
+`WARDEN_TASK_MAX_USD`, a tarefa termina como `BUDGET_EXCEEDED` logo depois da chamada do agente
+que cruzou o limite; a chamada do reviewer não entra nessa conta
+([ADR-038](docs/adr/ADR-038-worker-task-budget.md)). Um erro do provider termina a tarefa como `FAILED`, com o motivo na linha do
 tempo, e o worker continua rodando; depois de três falhas internas seguidas ele para de pegar
 tarefas, registra `worker.crash_loop` e sai com código 1, deixando o resto da fila como está. Se o
 próprio worker sair com um traceback (a linha `worker.crashed`), leia o log antes de reiniciá-lo:

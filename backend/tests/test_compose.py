@@ -15,10 +15,11 @@ from warden.config import Settings
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 
-# The six variables only the worker holds (D11).
+# The variables only the worker holds (D11, and ADR-038 for the per-task ceiling).
 WORKER_VARIABLES = (
     "WARDEN_PROVIDER",
     "WARDEN_MODEL",
+    "WARDEN_TASK_MAX_USD",
     "ANTHROPIC_API_KEY",
     "GITHUB_TOKEN",
     "GITHUB_REPO",
@@ -67,6 +68,7 @@ def test_compose_defaults_match_the_settings_defaults(
         "WARDEN_PROVIDER",
         "WARDEN_MODEL",
         "WARDEN_DAILY_SPEND_CAP_USD",
+        "WARDEN_TASK_MAX_USD",
         "WARDEN_LOG_LEVEL",
     ):
         # Compose turns an unset `${VAR:-}` into an empty string, which pydantic reads as an
@@ -83,6 +85,7 @@ def test_compose_defaults_match_the_settings_defaults(
         Decimal(defaults["WARDEN_DAILY_SPEND_CAP_USD"])
         == fields["warden_daily_spend_cap_usd"].default
     )
+    assert Decimal(defaults["WARDEN_TASK_MAX_USD"]) == fields["warden_task_max_usd"].default
     assert defaults["WARDEN_LOG_LEVEL"] == fields["warden_log_level"].default
 
 

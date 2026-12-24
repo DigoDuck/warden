@@ -135,6 +135,7 @@ def test_the_worker_announces_its_provider(keys: KeyPair, tmp_path: pathlib.Path
         "JWT_PRIVATE_KEY_PATH": str(_write_key(keys, tmp_path)),
         "WARDEN_PROVIDER": "fake",
         "WARDEN_DAILY_SPEND_CAP_USD": "3.50",
+        "WARDEN_TASK_MAX_USD": "0.40",
         "PYTHONUNBUFFERED": "1",
     }
     proc = subprocess.Popen(
@@ -167,6 +168,7 @@ def test_the_worker_announces_its_provider(keys: KeyPair, tmp_path: pathlib.Path
             and started.get("logger") == "warden.core.worker"
             and started.get("provider") == "fake"
             and started.get("spend_cap_usd") == "3.50"
+            and started.get("task_max_usd") == "0.40"
             and bool(started.get("worker_id"))
             and "model" not in started
         )

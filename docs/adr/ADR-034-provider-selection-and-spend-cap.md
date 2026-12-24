@@ -55,6 +55,10 @@ O teto padrão de US$ 2,00 equivale a cerca de oito tarefas no limite do própri
 `0` é permitido e significa "não reivindicar nada" (um interruptor de emergência, até com o
 provider fake).
 
+> **Atualização (ADR-038, dez/2026):** o limite por tarefa do worker passou a ser
+> `WARDEN_TASK_MAX_USD`, com padrão US$ 1,00. Os US$ 2,00 equivalem a duas tarefas no limite,
+> ou cerca de seis no custo médio medido (US$ 0,30).
+
 ### D2. Uma fábrica, e o ponto de extensão
 
 `warden/providers/factory.py::build_provider_factory(settings, *, fake_script, resume_aware)`
@@ -158,6 +162,13 @@ com `W` o número de tarefas simultâneas (uma por processo worker; o Compose ro
 agente termina. Com `W = 1`, `B = 0,25` e chamadas de algumas dezenas de centavos, dá algo como
 teto mais US$ 1. **Isto é uma estimativa feita a partir da tabela de preços, não uma medição:**
 nenhuma chamada real foi feita nesta trilha. A trilha 0.5 mede o custo real das chamadas.
+
+> **Atualização (ADR-038, dez/2026):** medido na primeira rodada real do `coding_v1`: a maior
+> chamada do agente custou US$ 0,0942 e a maior do reviewer US$ 0,0425. Com `B = 1,00` (o novo
+> padrão de `WARDEN_TASK_MAX_USD`) e essas chamadas, a conta dá teto mais US$ 1,14. Isso é o
+> esperado com o que foi medido em 10 tarefas, não um limite. O limite vem do `max_tokens` do
+> adapter (16 000 tokens de saída por chamada, US$ 0,32 no modelo padrão, a US$ 20 por milhão):
+> com `a` e `r` nesse máximo, é teto mais US$ 1,64, mais o custo de entrada das duas chamadas.
 
 ### D8. O que o usuário vê quando está no teto
 

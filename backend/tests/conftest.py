@@ -132,4 +132,7 @@ def pytest_configure(config: pytest.Config) -> None:
     os.environ["WARDEN_PROVIDER"] = "fake"
     os.environ["ANTHROPIC_API_KEY"] = ""
     os.environ["WARDEN_DAILY_SPEND_CAP_USD"] = "1000000"
+    # Same reason: a per-task ceiling the owner lowered in .env would end the priced stub
+    # tasks of unrelated tests BUDGET_EXCEEDED. Tests of the ceiling pass explicit values.
+    os.environ["WARDEN_TASK_MAX_USD"] = "1.00"
     get_settings.cache_clear()

@@ -125,6 +125,10 @@ services:
       # becomes an empty string and pydantic reads an empty WARDEN_PROVIDER as invalid.
       WARDEN_PROVIDER: ${WARDEN_PROVIDER:-fake}
       WARDEN_MODEL: ${WARDEN_MODEL:-claude-opus-5-5}
+      # Ceiling on one task's planner and agent spend; the review is billed on top
+      # (ADR-038). Worker only: the api never widens a task's budget, it stores what the
+      # caller asked for and the worker narrows.
+      WARDEN_TASK_MAX_USD: ${WARDEN_TASK_MAX_USD:-1.00}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITHUB_REPO: ${GITHUB_REPO:-}
