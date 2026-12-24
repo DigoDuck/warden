@@ -182,9 +182,9 @@
 - Logs JSON com `trace_id`.
 
 **Pronto quando:**
-- [ ] abrir uma tarefa no Jaeger e ver `task.run → agent.iteration → model.generate/policy.evaluate/tool.execute → sandbox.exec → verify.run`
-- [ ] teste garante que atributos de span nunca contêm padrão de segredo nem conteúdo de arquivo
-- [ ] para o mesmo conjunto de tarefas, a tela Metrics e o runner de evals dão números idênticos (teste de paridade: `evals/tests/test_metrics_parity.py`; as fórmulas vivem em `backend/warden/metrics/summary.py`, usado pelos dois)
+- [x] abrir uma tarefa no Jaeger e ver `task.run → agent.iteration → model.generate/policy.evaluate/tool.execute → sandbox.exec → verify.run` (conferido em 2026-12-24 na stack do Compose com o provider falso: 26 spans num trace só, lidos de volta pela API do Jaeger; `verify.run` e `review` ficam sob a última `agent.iteration`, `planner.plan` sob `task.run`, e `sandbox.exec` aparece sob `tool.execute` e sob `verify.run`)
+- [x] teste garante que atributos de span nunca contêm padrão de segredo nem conteúdo de arquivo (`backend/tests/test_tracing.py`: um run real no sandbox com segredo e conteúdo de arquivo plantados; nenhum span os carrega, nenhum atributo casa com `broker.SECRET_PATTERNS` e toda chave está na lista permitida; 11 passed em 2026-12-24)
+- [x] para o mesmo conjunto de tarefas, a tela Metrics e o runner de evals dão números idênticos (teste de paridade: `evals/tests/test_metrics_parity.py`; as fórmulas vivem em `backend/warden/metrics/summary.py`, usado pelos dois) (1 passed em 2026-12-24; o teste compara `GET /metrics/summary` com o caminho do runner sobre as mesmas linhas, não a tela renderizada)
 
 ---
 
