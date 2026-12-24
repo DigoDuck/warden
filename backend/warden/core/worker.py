@@ -731,6 +731,10 @@ async def main() -> int:  # pragma: no cover - process entry point
         WORKSPACE,
         keys,
         daily_spend_cap_usd=settings.warden_daily_spend_cap_usd,
+        # This process's ceiling per task (ADR-038). Only `max_usd` comes from the
+        # environment; iterations and the deadline keep the loop's own defaults. A
+        # task's budget is merged into this one per claim and can only narrow it.
+        budget=Budget(max_usd=settings.warden_task_max_usd),
     )
     # For the lines outside `run_once`: startup, the janitor, a crash and the shutdown.
     structlog.contextvars.bind_contextvars(worker_id=worker.id)
@@ -745,6 +749,7 @@ async def main() -> int:  # pragma: no cover - process entry point
         "worker.started",
         provider=settings.warden_provider,
         spend_cap_usd=str(settings.warden_daily_spend_cap_usd),
+        task_max_usd=str(settings.warden_task_max_usd),
         **model,
     )
     exit_code = 0

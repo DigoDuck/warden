@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     # ge=0 refuses a negative cap (it would never be reached); allow_inf_nan=False refuses
     # NaN and Infinity, against which `spent >= cap` is always false, i.e. no cap at all.
     warden_daily_spend_cap_usd: Decimal = Field(default=Decimal("2.00"), ge=0, allow_inf_nan=False)
+    # The most one task may spend on the worker (ADR-038): the ceiling a task's own budget can
+    # narrow and never widen (core/worker.py::merge_budget). The default is the ceiling the
+    # published coding_v1 numbers were measured under (evals/coding.py), whose tasks cost
+    # US$ 0.20 to US$ 0.45 before review: a lower default would end real coding tasks
+    # BUDGET_EXCEEDED. gt=0, not ge=0: at zero every paid call is already over the ceiling, and
+    # the kill switch is the daily cap above. allow_inf_nan=False for the same reason as the
+    # cap: `spent > NaN` and `spent > Infinity` are always false, i.e. no ceiling at all.
+    warden_task_max_usd: Decimal = Field(default=Decimal("1.00"), gt=0, allow_inf_nan=False)
 
     # Environment variables win over the .env file; Compose passes this one to the worker as an
     # environment variable. SecretStr so that a stray print or log line shows "**********".
