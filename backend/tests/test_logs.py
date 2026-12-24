@@ -6,6 +6,9 @@ Assertions about planted values compare counts, so a failure never prints one.
 import io
 import json
 import logging
+import os
+import pathlib
+import subprocess
 import sys
 import threading
 import warnings
@@ -33,6 +36,9 @@ _SHAPED: list[Callable[[], str]] = [
     fake_secrets.jwt,
     fake_secrets.pem_private_key,
 ]
+
+
+_BACKEND = pathlib.Path(__file__).resolve().parents[1]
 
 
 def _only_line(logs: JsonLogs) -> dict[str, Any]:
@@ -425,3 +431,26 @@ def test_event_counts_never_shows_a_foreign_message(json_logs: JsonLogs) -> None
     assert leaked == 0
     shown = (counts.get("task.started"), counts.get("<library line>"), len(counts))
     assert shown == (1, 2, 2)
+
+
+def test_printing_text_the_console_cannot_encode_does_not_kill_the_process() -> None:
+    """A CLI prints its result on stdout, and that result quotes model text. On Windows a
+    redirected stdout is cp1252: the first real `make demo` died with UnicodeEncodeError on a
+    "≥" in the model's summary, after the task had succeeded. PYTHONIOENCODING forces that
+    encoding on any platform, so this is the same failure, not a simulation of it."""
+    code = (
+        "import sys\n"
+        "from warden.telemetry import configure_logging\n"
+        "configure_logging(stream=sys.stderr)\n"
+        "print('cost \\u2265 0')\n"
+    )
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+
+    done = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter
+        [sys.executable, "-c", code], env=env, cwd=_BACKEND, capture_output=True, timeout=60
+    )
+
+    exit_code, printed = done.returncode, done.stdout.strip()
+    assert exit_code == 0
+    # Escaped, not dropped and not replaced by "?": the reader can still tell what it was.
+    assert printed == b"cost \\u2265 0"
