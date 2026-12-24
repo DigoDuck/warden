@@ -203,10 +203,13 @@ async def test_a_real_worker_enforces_the_ceiling_it_was_configured_with(
             finished = next(
                 e for e in await read_events(session, task_id) if e.type == "task.finished"
             )
+            # Read before the rollback: it expires the row, and a later attribute access
+            # would be a lazy load outside the async context.
+            reason = finished.payload.get("reason")
             await session.rollback()
             if expected_status == "BUDGET_EXCEEDED":
                 # The reason names the configured ceiling, not the loop's default.
-                assert finished.payload["reason"].endswith(f"over the {ceiling} ceiling")
+                assert reason is not None and reason.endswith(f"over the {ceiling} ceiling")
 
             # The worker destroys its sandbox after the status is written, so the status
             # alone says nothing about the container. Counted here, while the worker is
