@@ -41,7 +41,21 @@
   --font-mono: "Fira Code", ui-monospace, "SFMono-Regular", monospace;
 }
 
+/* Chart series (DESIGN.md "Gráficos"). `static` so they exist for SVG that reads them with
+   var() before any utility class uses them. */
+@theme static {
+  --color-chart-1: #38bdf8;
+  --color-chart-2: #a78bfa;
+  --color-chart-3: #f472b6;
+  --color-chart-4: #facc15;
+}
+
 @layer base {
+  /* Native select popups, scrollbars and carets follow the theme instead of staying light. */
+  html {
+    color-scheme: dark;
+  }
+
   body {
     background-color: var(--color-bg);
     color: var(--color-fg);
@@ -57,6 +71,11 @@
 
   h2 {
     font-size: 18px;
+    font-weight: 600;
+  }
+
+  h3 {
+    font-size: 14px;
     font-weight: 600;
   }
 
@@ -112,5 +131,25 @@
      and counts) line up. Tailwind's own `tabular-nums` utility covers a single value. */
   table {
     font-variant-numeric: tabular-nums;
+  }
+
+  /* DESIGN.md "Movimento": the only transition in the app, color only. */
+  a,
+  button,
+  tr,
+  summary {
+    transition:
+      color 120ms ease-out,
+      background-color 120ms ease-out,
+      border-color 120ms ease-out;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    a,
+    button,
+    tr,
+    summary {
+      transition: none;
+    }
   }
 }
