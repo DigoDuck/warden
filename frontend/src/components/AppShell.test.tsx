@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,12 @@ import { Settings } from "../pages/Settings";
 import { SubmitTask } from "../pages/SubmitTask";
 import { TaskDetail } from "../pages/TaskDetail";
 import { Tasks } from "../pages/Tasks";
-import { AppShell } from "./AppShell";
+import { AppShell, NAV_GROUPS } from "./AppShell";
+import { ToastProvider } from "./ui";
+
+function Broken(): never {
+  throw new Error("boom");
+}
 
 function renderShell() {
   const client = new QueryClient();
@@ -17,8 +22,9 @@ function renderShell() {
       <MemoryRouter initialEntries={["/"]}>
         <Routes>
           <Route element={<AppShell />}>
-            <Route path="/" element={<h1>Página A</h1>} />
-            <Route path="/tarefas/nova" element={<h1>Página B</h1>} />
+            <Route path="/" element={<h1>Page A</h1>} />
+            <Route path="/tasks/new" element={<h1>Page B</h1>} />
+            <Route path="/metrics" element={<Broken />} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -35,28 +41,60 @@ describe("AppShell", () => {
     vi.unstubAllGlobals();
   });
 
-  it('has "Pular para o conteúdo" as the very first focusable element', async () => {
+  it('has "Skip to content" as the very first focusable element', async () => {
     renderShell();
     await userEvent.tab();
-    expect(screen.getByRole("link", { name: /pular para o conteúdo/i })).toHaveFocus();
+    expect(screen.getByRole("link", { name: /skip to content/i })).toHaveFocus();
   });
 
   it("moves focus to the new page's h1 after navigating", async () => {
     renderShell();
     // Two nav links share the same accessible name once (mobile summary + desktop nav both
-    // render "Nova tarefa"); the desktop one is what a keyboard/mouse user on a real
+    // render "New task"); the desktop one is what a keyboard/mouse user on a real
     // >=1024px screen would use, so it is picked by index rather than failing on ambiguity.
-    const links = screen.getAllByRole("link", { name: "Nova tarefa" });
+    const links = screen.getAllByRole("link", { name: "New task" });
     await userEvent.click(links[links.length - 1]);
 
-    const heading = await screen.findByRole("heading", { name: "Página B" });
+    const heading = await screen.findByRole("heading", { name: "Page B" });
     expect(heading).toHaveFocus();
   });
 
-  it("lists Métricas in the navigation", () => {
+  it("groups the navigation under visible labels, with New task and Settings outside them", () => {
     renderShell();
-    const links = screen.getAllByRole("link", { name: "Métricas" });
-    expect(links.at(-1)).toHaveAttribute("href", "/metricas");
+    const nav = screen.getAllByRole("navigation", { name: "Main" }).at(-1)!;
+    const operate = within(nav).getByRole("list", { name: "Operate" });
+    expect(within(operate).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/", "/approvals"]);
+    const govern = within(nav).getByRole("list", { name: "Govern" });
+    expect(within(govern).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/metrics"]);
+    expect(within(nav).getByRole("link", { name: "New task" })).toHaveAttribute("href", "/tasks/new");
+    expect(within(nav).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
+    expect(NAV_GROUPS.map((g) => g.label)).toEqual(["Operate", "Govern"]);
+  });
+
+  it("marks the current destination with aria-current", () => {
+    renderShell();
+    for (const link of screen.getAllByRole("link", { name: "Tasks" })) {
+      expect(link).toHaveAttribute("aria-current", "page");
+    }
+    for (const link of screen.getAllByRole("link", { name: "Metrics" })) {
+      expect(link).not.toHaveAttribute("aria-current");
+    }
+  });
+
+  it("keeps the sidebar when a page crashes, and recovers on the next route", async () => {
+    // React logs caught render errors; this test causes one on purpose.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    renderShell();
+    await userEvent.click(screen.getAllByRole("link", { name: "Metrics" }).at(-1)!);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("This page failed to render.");
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+
+    await userEvent.click(screen.getAllByRole("link", { name: "New task" }).at(-1)!);
+    expect(screen.getByRole("heading", { name: "Page B" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    vi.mocked(console.error).mockRestore();
   });
 
   it("closes the mobile <details> menu after navigating to a new page", async () => {
@@ -70,7 +108,7 @@ describe("AppShell", () => {
     await userEvent.click(summary); // opens the menu
     expect(details.open).toBe(true);
 
-    const links = screen.getAllByRole("link", { name: "Nova tarefa" });
+    const links = screen.getAllByRole("link", { name: "New task" });
     await userEvent.click(links[0]); // the mobile nav's own copy, inside <details>
 
     await waitFor(() => expect(details.open).toBe(false));
@@ -85,7 +123,7 @@ describe("AppShell", () => {
 
     // Rendered twice (mobile menu copy + desktop nav copy of NavItems), same as every other
     // nav item's accessible name in this shell.
-    const srTexts = await screen.findAllByText("2 aprovações pendentes");
+    const srTexts = await screen.findAllByText("2 pending approvals");
     expect(srTexts.length).toBeGreaterThan(0);
     for (const el of srTexts) expect(el).toHaveClass("sr-only");
     // The visible numeral is a sibling, hidden from assistive tech so its text is not read
@@ -97,15 +135,16 @@ describe("AppShell", () => {
 
   it.each([
     ["/", <Tasks />],
-    ["/tarefas/nova", <SubmitTask />],
-    ["/tarefas/:id", <TaskDetail />],
-    ["/aprovacoes", <Approvals />],
-    ["/configuracoes", <Settings />],
+    ["/tasks/new", <SubmitTask />],
+    ["/tasks/:id", <TaskDetail />],
+    ["/approvals", <Approvals />],
+    ["/settings", <Settings />],
   ])("renders exactly one main landmark on %s", (path, page) => {
     // Never resolves: every page stays in its first render, which is all this looks at.
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     render(
       <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider>
         <MemoryRouter initialEntries={[path.replace(":id", "abc")]}>
           <Routes>
             <Route element={<AppShell />}>
@@ -113,6 +152,7 @@ describe("AppShell", () => {
             </Route>
           </Routes>
         </MemoryRouter>
+      </ToastProvider>
       </QueryClientProvider>,
     );
     // AppShell owns <main id="main-content">; a page rendering its own <main> nests a
