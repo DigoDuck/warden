@@ -14,12 +14,12 @@ function event(type: string, payload: Record<string, unknown> = {}): StreamedEve
 /** Renders one event on its own and returns its row. */
 function row(type: string, payload: Record<string, unknown>) {
   render(<Timeline events={[event(type, payload)]} />);
-  return within(screen.getByRole("listitem"));
+  return within(screen.getAllByRole("listitem")[0]);
 }
 
 /** What a reader sees without opening anything: the row minus its closed details. */
 function surface(): string {
-  const copy = screen.getByRole("listitem").cloneNode(true) as HTMLElement;
+  const copy = screen.getAllByRole("listitem")[0].cloneNode(true) as HTMLElement;
   copy.querySelectorAll("details").forEach((node) => node.remove());
   return copy.textContent ?? "";
 }
@@ -64,8 +64,8 @@ describe("Timeline events", () => {
   });
 
   it("plan.recorded with a malformed answer says why", () => {
-    const item = row("plan.recorded", { cost_usd: "0.001000", malformed_reason: "no tool call" });
-    expect(item.getByText(/no tool call/)).toBeInTheDocument();
+    row("plan.recorded", { cost_usd: "0.001000", malformed_reason: "no tool call" });
+    expect(surface()).toContain("no tool call");
   });
 
   it("iteration.started", () => {
@@ -100,9 +100,9 @@ describe("Timeline events", () => {
       cost_usd: "0",
     });
     expect(item.getByText("Model call failed")).toBeInTheDocument();
-    expect(item.getByText(/reviewer/)).toBeInTheDocument();
-    expect(item.getByText(/overloaded/)).toBeInTheDocument();
-    expect(item.getByText(/529/)).toBeInTheDocument();
+    expect(surface()).toContain("reviewer");
+    expect(surface()).toContain("overloaded");
+    expect(surface()).toContain("HTTP 529");
     expect(item.getByText("try later")).toBeInTheDocument();
   });
 
@@ -255,7 +255,7 @@ describe("Timeline events", () => {
     });
     expect(item.getByText("Failed")).toBeInTheDocument();
     expect(item.getByText(/\$0\.03/)).toBeInTheDocument();
-    expect(item.getByText(/workspace changed after verification/)).toBeInTheDocument();
+    expect(surface()).toContain("workspace changed after verification");
   });
 
   it("shows an unknown type as key and value, not JSON", () => {

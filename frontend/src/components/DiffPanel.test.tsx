@@ -52,7 +52,7 @@ describe("DiffPanel", () => {
     expect(line("-- new comment").className).toContain("text-ok");
     expect(line("-- new comment").firstChild).toHaveTextContent("+");
     // File headers are not additions or removals.
-    expect(within(patch).getByText("+++ b/q.sql").className).toContain("text-fg-muted");
+    expect(within(patch).getByText("+++ b/q.sql").parentElement!.className).toContain("text-fg-muted");
   });
 
   it("says the diff is not there yet while the task runs", async () => {

@@ -120,7 +120,7 @@ describe("TaskDetail", () => {
     renderAt(`/tasks/${TASK_ID}`);
     await screen.findAllByText("Running");
 
-    const link = screen.getByRole("link", { name: "Trace" });
+    const link = screen.getByRole("link", { name: "Open in Jaeger" });
     expect(link).toHaveAttribute("href", `http://localhost:16686/trace/${traceId}`);
     // Opens a different origin from the app: it must not get a handle back to this window.
     expect(link).toHaveAttribute("target", "_blank");
@@ -132,7 +132,7 @@ describe("TaskDetail", () => {
     renderAt(`/tasks/${TASK_ID}`);
     await screen.findAllByText("Running");
 
-    expect(screen.queryByRole("link", { name: "Trace" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open in Jaeger" })).not.toBeInTheDocument();
   });
 
   it("shows a not-found message for a missing task", async () => {
@@ -190,7 +190,7 @@ describe("TaskDetail", () => {
     expect(streamCalls).toBe(1);
 
     await userEvent.click(screen.getByRole("tab", { name: "Spec" }));
-    expect(await screen.findByText("does something important")).toBeInTheDocument();
+    expect(await within(screen.getByRole("tabpanel")).findByText("does something important")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("tab", { name: "Timeline" }));
     // Still there without a re-fetch: the accumulated event survived the round trip through
@@ -364,7 +364,7 @@ describe("TaskDetail", () => {
 
       await userEvent.click(screen.getByRole("tab", { name: "Spec" }));
 
-      expect(await screen.findByText("does something important")).toBeInTheDocument();
+      expect(await within(screen.getByRole("tabpanel")).findByText("does something important")).toBeInTheDocument();
       expect(screen.getByText(/no plan for this task/i)).toBeInTheDocument();
       expect(screen.queryByRole("region", { name: "Planner plan" })).not.toBeInTheDocument();
     });

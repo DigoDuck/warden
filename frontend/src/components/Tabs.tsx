@@ -1,4 +1,5 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 
 export interface TabDef {
   id: string;
@@ -8,8 +9,8 @@ export interface TabDef {
 
 /** WAI-ARIA APG "tabs" pattern: roving tabindex (only the selected tab is a Tab stop),
  * ArrowLeft/ArrowRight move focus and select (wrapping at the ends), Home/End jump to the
- * first/last tab. Used once, for Task Detail's Spec/Execução/Custo/Evidência/Decisão — kept as its own
- * component rather than inlined so the keyboard behaviour has its own test. */
+ * first/last tab. The active tab lives in `?tab=` (DESIGN.md "Abas"), so a tab can be linked and
+ * survives a reload. Kept as its own component so the keyboard behaviour has its own test. */
 export function Tabs({
   label,
   tabs,
@@ -17,16 +18,19 @@ export function Tabs({
 }: {
   label: string;
   tabs: TabDef[];
-  /** Initial selected tab, by id. Defaults to the first tab (`tabs[0]`) when omitted, same
-   * as before this prop existed. Lets a caller open on, say, a live-updating tab without
-   * having to reorder the tab list itself just to change which one starts selected. */
+  /** Tab shown when the URL names none (or one that does not exist). Defaults to the first. */
   defaultTabId?: string;
 }) {
-  const [activeId, setActiveId] = useState(defaultTabId ?? tabs[0]?.id);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requested = searchParams.get("tab");
+  const activeId = tabs.some((tab) => tab.id === requested) ? requested : (defaultTabId ?? tabs[0]?.id);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   function select(id: string, focus: boolean) {
-    setActiveId(id);
+    const next = new URLSearchParams(searchParams);
+    next.set("tab", id);
+    // Replace: Back should leave the task, not walk back through every tab looked at.
+    setSearchParams(next, { replace: true });
     if (focus) {
       tabRefs.current[id]?.focus();
     }
@@ -59,7 +63,7 @@ export function Tabs({
 
   return (
     <div>
-      <div role="tablist" aria-label={label} className="flex gap-1 border-b border-border-subtle">
+      <div role="tablist" aria-label={label} className="flex flex-wrap gap-1 border-b border-border-subtle">
         {tabs.map((tab, index) => {
           const isSelected = tab.id === activeId;
           return (
@@ -89,13 +93,15 @@ export function Tabs({
         .filter((tab) => tab.id === activeId)
         .map((tab) => (
           // Only the active panel is mounted: the alternative (mount all, `hidden` on the
-          // rest) would keep an idle SSE-driven Execução tab subscribed in the background
-          // for no reason while Spec or Custo is showing.
+          // rest) would keep an idle SSE-driven Timeline tab subscribed in the background
+          // for no reason while another tab is showing.
           <div
             key={tab.id}
             role="tabpanel"
             id={`panel-${tab.id}`}
             aria-labelledby={`tab-${tab.id}`}
+            // A panel with no control of its own still has to be reachable and scrollable.
+            tabIndex={0}
             className="pt-4"
           >
             {tab.panel}
