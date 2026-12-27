@@ -107,7 +107,8 @@ describe("Policies", () => {
     await userEvent.type(screen.getByLabelText("Argument 1 value"), "pytest -q");
     await userEvent.click(screen.getByRole("button", { name: "Simulate" }));
 
-    const result = await screen.findByRole("status", { name: "Simulation result" });
+    await screen.findByText(/path is taken as written/i);
+    const result = screen.getByRole("status", { name: "Simulation result" });
     expect(sentBody()).toEqual({
       tool: "read_file",
       path: ".env",
