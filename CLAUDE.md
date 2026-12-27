@@ -104,7 +104,7 @@ Claude implementa, Diogo revisa o diff. Consequência aceita conscientemente: o 
 
 ## Convenções de código
 
-- Código, nomes e comentários em **inglês**. UI e docs do projeto em **português**.
+- Código, nomes, comentários e **UI** em **inglês** (decisão de 27/12/2026, em `PRODUCT.md`). Docs do projeto em **português**.
 - Explicar trechos complexos — este repo também é material de estudo.
 - Tarefa repetitiva vira script (Python preferido; shell quando fizer sentido).
 - Validação em toda fronteira de confiança (entrada de API, saída do modelo, conteúdo externo).
@@ -113,7 +113,7 @@ Claude implementa, Diogo revisa o diff. Consequência aceita conscientemente: o 
 ## Git
 
 - Mensagens de commit em **inglês**, imperativas (`Add policy matcher for glob paths`).
-- **Título e corpo de PR, e descrição de issue, em inglês** também. Só `docs/` e a UI ficam em português.
+- **Título e corpo de PR, e descrição de issue, em inglês** também. Só `docs/` (e os `.md` da raiz) ficam em português.
 - **Nunca** adicionar trailer de coautoria, assinatura ou selo de IA em commits, PRs ou issues.
 - Branches: `feat/<slug>`, `fix/<slug>`, `docs/<slug>`, `chore/<slug>`.
 - Branch base: `main`. Um PR por item da checklist.
