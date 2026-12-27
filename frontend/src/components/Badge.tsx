@@ -19,7 +19,7 @@ interface BadgeProps {
   label: string;
 }
 
-/** DESIGN.md "Cor nunca sozinha": every status or policy effect this renders carries
+/** DESIGN.md: color never stands alone: every status or policy effect this renders carries
  * color, an icon and text together, never color alone. This is the one place that
  * composes the three; `StatusBadge` and `EffectBadge` only supply the (tone, icon, label)
  * triple for their own domain value. */
