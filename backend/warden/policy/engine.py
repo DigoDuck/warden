@@ -26,6 +26,10 @@ from pydantic import BaseModel, Field
 
 from warden.policy.matchers import Matcher, build_matcher, resolve_field
 
+# The policy the worker enforces and the API shows (GET /policies). One constant, so the two
+# cannot drift to different files by accident. parents[3] is the repo root (or /app in the image).
+DEFAULT_POLICY_FILE = pathlib.Path(__file__).resolve().parents[3] / "policies" / "default.yaml"
+
 
 class Effect(StrEnum):
     ALLOW = "allow"

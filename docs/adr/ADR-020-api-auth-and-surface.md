@@ -45,6 +45,14 @@ tivesse o escopo certo — defesa em profundidade, não o caminho comum.
 paga por si em `make user-token` (um script de leitura só nunca ganha permissão de enfileirar
 tarefa) e no princípio de menor privilégio do briefing.
 
+> **Atualização (trilha 1.7, dez/2026):** `audit:read` passa a cobrir também `GET /audit` (a
+> listagem com filtros, não só a verificação), e a trilha inteira, sem recorte por usuário: é
+> uma cadeia única sobre o sistema. Escopo novo `policies:read` para `GET /policies` e
+> `POST /policies/simulate`. Alternativa descartada: reusar `audit:read`. Ler a política e
+> ler a trilha são permissões diferentes (a trilha traz quem fez o quê; a política é um
+> arquivo do repositório), e o mapa de papéis da trilha 1.2 precisa poder dar uma sem a outra.
+> Não há `policies:write`: a política muda por commit, não pela API.
+
 **404, não 403, para a tarefa de outro usuário — a menos que o token tenha o escopo `admin`.**
 Responder 403 confirmaria que o id existe; 404 não distingue "não existe" de "não é seu".
 `admin` é só mais um escopo (não um campo `role` separado em `users`, que também existe mas
