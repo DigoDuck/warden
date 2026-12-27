@@ -119,7 +119,7 @@ describe("Metrics", () => {
     await screen.findByText("75%");
     expect(String(vi.mocked(fetch).mock.calls[0][0])).toMatch(/\/metrics\/summary\?from=/);
 
-    await userEvent.selectOptions(screen.getByLabelText(/period/i), "all");
+    await userEvent.selectOptions(screen.getByLabelText("Period"), "all");
 
     await waitFor(() => {
       const last = String(vi.mocked(fetch).mock.calls.at(-1)?.[0]);
