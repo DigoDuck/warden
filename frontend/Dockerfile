@@ -2,7 +2,7 @@
 
 # 1. The frontend's generated types come from the backend's live OpenAPI schema
 #    (frontend/scripts/gen-api.mjs does this with the host's uv; here there is no host).
-FROM python:3.13-slim AS openapi
+FROM python:3.15-slim AS openapi
 COPY --from=ghcr.io/astral-sh/uv:0.9.5 /uv /usr/local/bin/uv
 WORKDIR /app/backend
 COPY backend/pyproject.toml backend/uv.lock ./
@@ -11,7 +11,7 @@ COPY backend/ ./
 RUN uv sync --locked --no-dev && uv run --no-sync python -m warden.api.openapi_export > /openapi.json
 
 # 2. Types + static build. `vite build` directly: `npm run build` would re-run gen:api (uv).
-FROM node:22-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
