@@ -6,7 +6,8 @@ Frontend do control plane (Vite + React + TypeScript). A base de ferramental vei
 pelo ADR-024. Há paleta e fontes (Fira Sans e Fira Code, self-hosted), mas **não há kit de
 componentes** (shadcn ou outro): os componentes são próprios, em `src/components/ui/`.
 
-A interface é em inglês. Rotas: `/` (Tasks), `/tasks/new`, `/tasks/:id`, `/approvals`, `/metrics` e
+A interface é em inglês. Rotas: `/` (Tasks), `/tasks/new`, `/tasks/:id`, `/approvals`, `/policies`
+(regras e simulação), `/audit` (trilha e verificação da cadeia), `/metrics` e
 `/settings`; qualquer outro caminho mostra a tela 404.
 
 ## Rodar localmente
@@ -49,7 +50,7 @@ tipado em vez de deixar o chamador checar `response.status` manualmente.
 
 Não existe `/auth/login` ainda (ADR-020). A tela "Settings" (`/settings`) pede que o usuário cole o
 token gerado por `make user-token email=... scopes="tasks:write tasks:read audit:read approvals:read
-approvals:decide" role=worker` no backend. Um usuário criado sem `role=worker` recebe o papel
+approvals:decide policies:read" role=worker` no backend. Um usuário criado sem `role=worker` recebe o papel
 `user`, cujas tarefas só leem o repositório, e o comando nunca altera o papel de um usuário que
 já existe (ADR-030). O token fica em `sessionStorage`, nunca em `localStorage`: é um token de dev
 colado à mão, válido só para a aba/janela atual, e não deve sobreviver a um "abrir em nova aba" nem

@@ -3,7 +3,7 @@ import { clearToken, getToken, setToken } from "../api/token";
 import { Button, CodeBlock, FormField, PageHeader, useToast } from "../components/ui";
 
 const TOKEN_COMMAND =
-  'make user-token email=you@example.com scopes="tasks:write tasks:read audit:read approvals:read approvals:decide" role=worker';
+  'make user-token email=you@example.com scopes="tasks:write tasks:read audit:read approvals:read approvals:decide policies:read" role=worker';
 
 export function Settings() {
   const [token, setTokenValue] = useState(getToken() ?? "");
