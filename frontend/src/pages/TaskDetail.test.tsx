@@ -58,7 +58,7 @@ function renderAt(path: string) {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/tarefas/:id" element={<TaskDetail />} />
+          <Route path="/tasks/:id" element={<TaskDetail />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -76,7 +76,7 @@ describe("TaskDetail", () => {
 
   it("shows a loading state, then the task's status and cost", async () => {
     routeFetch({ [`/tasks/${TASK_ID}`]: [task()] });
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
 
     expect(screen.getByText(/carregando tarefa/i)).toBeInTheDocument();
     expect(await screen.findByText("Running")).toBeInTheDocument();
@@ -86,7 +86,7 @@ describe("TaskDetail", () => {
   it("links to the task's trace in Jaeger when it has one", async () => {
     const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
     routeFetch({ [`/tasks/${TASK_ID}`]: [task({ trace_id: traceId })] });
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     await screen.findByText("Running");
 
     const link = screen.getByRole("link", { name: "Trace" });
@@ -98,7 +98,7 @@ describe("TaskDetail", () => {
 
   it("shows no trace link when the task has no trace", async () => {
     routeFetch({ [`/tasks/${TASK_ID}`]: [task({ trace_id: null })] });
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     await screen.findByText("Running");
 
     expect(screen.queryByRole("link", { name: "Trace" })).not.toBeInTheDocument();
@@ -106,13 +106,13 @@ describe("TaskDetail", () => {
 
   it("shows a not-found message for a missing task", async () => {
     routeFetch({});
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     expect(await screen.findByText("Tarefa não encontrada.")).toBeInTheDocument();
   });
 
   it("defaults to the Execução tab so live events are visible without clicking", async () => {
     routeFetch({ [`/tasks/${TASK_ID}`]: [task()] });
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     await screen.findByText("Running");
 
     expect(screen.getByRole("tab", { name: "Execução" })).toHaveAttribute("aria-selected", "true");
@@ -121,7 +121,7 @@ describe("TaskDetail", () => {
 
   it("shows the spec tab's content once clicked", async () => {
     routeFetch({ [`/tasks/${TASK_ID}`]: [task()] });
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     await screen.findByText("Running");
 
     await userEvent.click(screen.getByRole("tab", { name: "Spec" }));
@@ -152,7 +152,7 @@ describe("TaskDetail", () => {
       return new Response(JSON.stringify({ detail: "not found" }), { status: 404 });
     });
 
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     await screen.findByText("Running");
     expect(await screen.findByText("Cancelamento solicitado.")).toBeInTheDocument();
     expect(streamCalls).toBe(1);
@@ -179,7 +179,7 @@ describe("TaskDetail", () => {
       return new Response(JSON.stringify({ detail: "not found" }), { status: 404 });
     });
 
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     await screen.findByText("Running");
 
     expect(await screen.findByRole("button", { name: /tentar de novo/i })).toBeInTheDocument();
@@ -188,7 +188,7 @@ describe("TaskDetail", () => {
   it("does not cancel when the confirmation dialog is declined", async () => {
     routeFetch({ [`/tasks/${TASK_ID}`]: [task()] });
     vi.spyOn(window, "confirm").mockReturnValue(false);
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     await screen.findByText("Running");
 
     await userEvent.click(screen.getByRole("button", { name: /cancelar tarefa/i }));
@@ -203,7 +203,7 @@ describe("TaskDetail", () => {
       [`/tasks/${TASK_ID}/cancel`]: [task({ status: "RUNNING" })],
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     await screen.findByText("Running");
 
     await userEvent.click(screen.getByRole("button", { name: /cancelar tarefa/i }));
@@ -232,7 +232,7 @@ describe("TaskDetail", () => {
         }),
       ],
     });
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     await screen.findByText("Failed");
 
     await userEvent.click(screen.getByRole("tab", { name: "Decisão" }));
@@ -271,7 +271,7 @@ describe("TaskDetail", () => {
         },
       ],
     });
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     await screen.findByText("Succeeded");
 
     await userEvent.click(screen.getByRole("tab", { name: "Evidência" }));
@@ -287,7 +287,7 @@ describe("TaskDetail", () => {
       [`/tasks/${TASK_ID}/cancel`]: [task({ status: "CANCELLED" })],
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     await screen.findByText("Queued");
 
     await userEvent.click(screen.getByRole("button", { name: /cancelar tarefa/i }));
@@ -305,7 +305,7 @@ describe("TaskDetail", () => {
 
     it("shows the planner's plan on the Spec tab, marked as generated", async () => {
       routeFetch({ [`/tasks/${TASK_ID}`]: [task({ plan })] });
-      renderAt(`/tarefas/${TASK_ID}`);
+      renderAt(`/tasks/${TASK_ID}`);
       await screen.findByText("Running");
 
       await userEvent.click(screen.getByRole("tab", { name: "Spec" }));
@@ -319,7 +319,7 @@ describe("TaskDetail", () => {
 
     it("says there is no plan instead of showing an empty section", async () => {
       routeFetch({ [`/tasks/${TASK_ID}`]: [task({ plan: null })] });
-      renderAt(`/tarefas/${TASK_ID}`);
+      renderAt(`/tasks/${TASK_ID}`);
       await screen.findByText("Running");
 
       await userEvent.click(screen.getByRole("tab", { name: "Spec" }));

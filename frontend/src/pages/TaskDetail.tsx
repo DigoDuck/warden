@@ -127,7 +127,7 @@ function CustoPanel({ task }: { task: TaskOut }) {
 export function TaskDetail() {
   const { id } = useParams<{ id: string }>();
   // Decoded and re-encoded (not passed through raw): a crafted link like
-  // /tarefas/..%2F..%2Faudit stays one path segment of /tasks/{id} instead of steering the
+  // /tasks/..%2F..%2Faudit stays one path segment of /tasks/{id} instead of steering the
   // bearer token to another endpoint.
   const taskPath = encodeURIComponent(id ?? "");
   const queryClient = useQueryClient();

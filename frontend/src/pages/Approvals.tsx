@@ -46,7 +46,7 @@ function ApprovalCard({ approval }: { approval: ApprovalOut }) {
   return (
     <li className="border-b border-border-subtle py-4">
       <p>
-        <Link to={`/tarefas/${approval.task_id}`}>Tarefa {approval.task_id}</Link>
+        <Link to={`/tasks/${approval.task_id}`}>Tarefa {approval.task_id}</Link>
       </p>
       <p className="mt-1 font-mono text-xs">{approval.tool}</p>
       <pre className="mt-1 whitespace-pre-wrap font-mono text-xs text-fg-muted">

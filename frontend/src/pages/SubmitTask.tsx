@@ -31,7 +31,7 @@ export function SubmitTask() {
 
   const { mutate, isPending, error } = useMutation({
     mutationFn: submitTask,
-    onSuccess: (task) => navigate(`/tarefas/${task.id}`),
+    onSuccess: (task) => navigate(`/tasks/${task.id}`),
   });
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {

@@ -86,7 +86,7 @@ export function Tasks() {
 
       {!tasksQuery.isLoading && !tasksQuery.isError && tasks.length === 0 && (
         <p className="mt-4">
-          Nenhuma tarefa ainda. <Link to="/tarefas/nova">Submeter tarefa</Link>
+          Nenhuma tarefa ainda. <Link to="/tasks/new">Submeter tarefa</Link>
         </p>
       )}
 
@@ -109,7 +109,7 @@ export function Tasks() {
                   // DESIGN.md: row hover uses --surface-raised. No transition (week 4: no animation).
                   <tr key={task.id} className="h-10 border-b border-border-subtle hover:bg-surface-raised">
                     <td>
-                      <Link to={`/tarefas/${encodeURIComponent(task.id)}`}>{task.spec}</Link>
+                      <Link to={`/tasks/${encodeURIComponent(task.id)}`}>{task.spec}</Link>
                     </td>
                     <td>
                       <StatusBadge status={task.status} />
