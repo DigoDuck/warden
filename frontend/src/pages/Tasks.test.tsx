@@ -84,7 +84,7 @@ describe("Tasks", () => {
     renderTasks();
 
     const row = await screen.findByRole("row", { name: /faz algo importante/i });
-    expect(within(row).getByText("Falhou")).toBeInTheDocument();
+    expect(within(row).getByText("Failed")).toBeInTheDocument();
     expect(within(row).getByRole("link")).toHaveAttribute(
       "href",
       "/tarefas/11111111-1111-1111-1111-111111111111",

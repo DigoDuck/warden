@@ -89,8 +89,8 @@ describe("EvidencePanel", () => {
     renderPanel();
 
     await screen.findByText("All checks passed!");
-    expect(screen.getAllByText("Verificado")).toHaveLength(2);
-    expect(screen.queryByText(/^Gerado/)).not.toBeInTheDocument();
+    expect(screen.getAllByText("Verified")).toHaveLength(2);
+    expect(screen.queryByText(/^Generated/)).not.toBeInTheDocument();
   });
 
   it("shows a command check's status, command, exit code and output", async () => {

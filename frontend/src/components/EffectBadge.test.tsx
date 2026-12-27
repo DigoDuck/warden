@@ -4,13 +4,13 @@ import { EffectBadge } from "./EffectBadge";
 
 // DESIGN.md's domain-semantics table (allow/deny/require_approval).
 const EFFECTS_AND_LABELS: [string, string][] = [
-  ["allow", "Permitido"],
-  ["deny", "Negado"],
-  ["require_approval", "Aguarda aprovação"],
+  ["allow", "Allowed"],
+  ["deny", "Denied"],
+  ["require_approval", "Needs approval"],
 ];
 
 describe("EffectBadge", () => {
-  it.each(EFFECTS_AND_LABELS)("shows the Portuguese label for %s", (effect, label) => {
+  it.each(EFFECTS_AND_LABELS)("shows the label for %s", (effect, label) => {
     render(<EffectBadge effect={effect} />);
     expect(screen.getByText(label)).toBeInTheDocument();
   });

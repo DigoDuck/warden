@@ -4,18 +4,18 @@ import { ProvenanceBadge } from "./ProvenanceBadge";
 
 // Model output and deterministic evidence must never read as the same kind of thing.
 describe("ProvenanceBadge", () => {
-  it("labels model output as Gerado", () => {
+  it("labels model output as Generated", () => {
     render(<ProvenanceBadge kind="gerado" />);
-    expect(screen.getByText("Gerado")).toBeInTheDocument();
+    expect(screen.getByText("Generated")).toBeInTheDocument();
   });
 
-  it("labels deterministic evidence as Verificado", () => {
+  it("labels deterministic evidence as Verified", () => {
     render(<ProvenanceBadge kind="verificado" />);
-    expect(screen.getByText("Verificado")).toBeInTheDocument();
+    expect(screen.getByText("Verified")).toBeInTheDocument();
   });
 
   it("narrows the source in the same label when given a detail", () => {
-    render(<ProvenanceBadge kind="gerado" detail="revisor independente" />);
-    expect(screen.getByText("Gerado · revisor independente")).toBeInTheDocument();
+    render(<ProvenanceBadge kind="gerado" detail="independent reviewer" />);
+    expect(screen.getByText("Generated · independent reviewer")).toBeInTheDocument();
   });
 });
