@@ -149,7 +149,7 @@ describe("Approvals", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Approve pull request" }));
 
     expect(await screen.findByText("No pending approvals.")).toBeInTheDocument();
-    expect(screen.getByText("Approval recorded.")).toBeInTheDocument();
+    expect(screen.getByText("Approved.")).toBeInTheDocument();
     expect(String(posts()[0]?.[0])).toContain(`/approvals/${APPROVAL_ID}/approve`);
     expect(JSON.parse(String(posts()[0]?.[1]?.body))).toEqual({ note: null });
   });

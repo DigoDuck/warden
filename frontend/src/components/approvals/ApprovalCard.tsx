@@ -91,8 +91,9 @@ export function ApprovalCard({ approval, onStale }: { approval: Approval; onStal
   const decide = useMutation({
     mutationFn: (action: "approve" | "reject") =>
       apiFetch(`/approvals/${approval.id}/${action}`, { method: "POST", json: { note: note.trim() || null } }),
-    onSuccess: () => {
-      toast.show("Approval recorded.");
+    onSuccess: (_data, action) => {
+      // Names the decision: "Approval recorded" after a rejection reads as the opposite.
+      toast.show(action === "approve" ? "Approved." : "Rejected.");
       return queryClient.invalidateQueries({ queryKey: ["approvals"] });
     },
     onError: (error) => {
