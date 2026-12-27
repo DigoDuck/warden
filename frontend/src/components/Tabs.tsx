@@ -78,8 +78,10 @@ export function Tabs({
               aria-selected={isSelected}
               aria-controls={`panel-${tab.id}`}
               tabIndex={isSelected ? 0 : -1}
-              className={`border-b-2 px-3 py-2 text-sm ${
-                isSelected ? "border-accent text-fg" : "border-transparent text-fg-muted"
+              // Only the bottom edge is coloured: the base button style has a 1px border on
+              // every side, and colouring them all drew a box instead of an underline.
+              className={`rounded-none border-b-2 px-3 py-2 text-sm ${
+                isSelected ? "border-b-accent text-fg" : "text-fg-muted hover:text-fg"
               }`}
               onClick={() => select(tab.id, false)}
               onKeyDown={(event) => handleKeyDown(event, index)}

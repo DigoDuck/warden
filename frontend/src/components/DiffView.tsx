@@ -58,7 +58,7 @@ export function DiffView({ payload }: { payload: Record<string, unknown> }) {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm tabular-nums">
-        {Number(payload.files_changed ?? 0)} files <span className="text-ok">+{Number(payload.additions ?? 0)}</span>{" "}
+        {Number(payload.files_changed ?? 0)} {Number(payload.files_changed ?? 0) === 1 ? "file" : "files"} <span className="text-ok">+{Number(payload.additions ?? 0)}</span>{" "}
         <span className="text-danger">−{Number(payload.deletions ?? 0)}</span>
       </p>
       {files.length > 0 && (
