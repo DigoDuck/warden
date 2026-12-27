@@ -25,7 +25,7 @@ describe("App routes", () => {
     expect(document.title).toBe("Page not found · Warden");
   });
 
-  it.each(["/", "/tasks/new", "/tasks/abc", "/approvals", "/metrics", "/settings"])("serves %s", (path) => {
+  it.each(["/", "/tasks/new", "/tasks/abc", "/approvals", "/policies", "/audit", "/metrics", "/settings"])("serves %s", (path) => {
     renderAt(path);
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
   });
