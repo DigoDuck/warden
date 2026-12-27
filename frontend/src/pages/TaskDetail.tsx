@@ -10,14 +10,11 @@ import { StatusBadge } from "../components/StatusBadge";
 import { Tabs } from "../components/Tabs";
 import { Timeline } from "../components/Timeline";
 import { useTaskEventStream, type StreamedEvent, type StreamStatus } from "../hooks/useTaskEventStream";
+import { traceUrl } from "../lib/jaeger";
 import { TERMINAL_STATUSES } from "../lib/taskStatuses";
 
 
 const POLL_INTERVAL_MS = 4000;
-
-// Where the browser opens a trace (ADR-033). Read when the frontend is built, and opened by the
-// browser, so it is the host's address of Jaeger (Compose publishes it on WARDEN_JAEGER_PORT).
-const JAEGER_URL = (import.meta.env.VITE_JAEGER_URL ?? "http://localhost:16686").replace(/\/$/, "");
 
 // Kept as the exact string from tasks.cost_usd (a Postgres NUMERIC, serialised as a
 // string): parsing it through Number and reformatting would risk the very floating-point
@@ -204,7 +201,7 @@ export function TaskDetail() {
                 dead end in a different tab. noopener: it opens another origin. */}
             {task.trace_id && (
               <a
-                href={`${JAEGER_URL}/trace/${encodeURIComponent(task.trace_id)}`}
+                href={traceUrl(task.trace_id)}
                 target="_blank"
                 rel="noopener noreferrer"
               >
