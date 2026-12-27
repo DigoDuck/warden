@@ -1,39 +1,68 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Tasks } from "./Tasks";
 
+const ID = "11111111-1111-1111-1111-111111111111";
+
 function task(overrides: Partial<Record<string, unknown>> = {}) {
   return {
-    id: "11111111-1111-1111-1111-111111111111",
+    id: ID,
     status: "RUNNING",
-    spec: "faz algo importante",
+    spec: "do something important",
     target_repo: null,
-    created_at: "2026-01-01T00:00:00Z",
+    created_at: "2026-01-01T12:00:00Z",
     started_at: null,
     finished_at: null,
+    cost_usd: "0.125000",
+    trace_id: null,
     ...overrides,
   };
 }
 
-function page(tasks: unknown[], nextCursor: string | null = null) {
-  return { tasks, next_cursor: nextCursor };
+const SUMMARY = { total: 9, by_status: { RUNNING: 2, FAILED: 3, SUCCEEDED: 4 } };
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status });
 }
 
-function renderTasks(initialEntries: string[] = ["/"]) {
+/** Answers both endpoints the page calls; a fresh Response each time (a body reads once). */
+function serve(tasks: unknown[], { nextCursor = null as string | null, status = 200 } = {}) {
+  vi.mocked(fetch).mockImplementation(async (input) =>
+    String(input).includes("/tasks/summary")
+      ? json(SUMMARY, status)
+      : json({ tasks, next_cursor: nextCursor }, status),
+  );
+}
+
+const listUrls = () =>
+  vi
+    .mocked(fetch)
+    .mock.calls.map(([url]) => String(url))
+    .filter((url) => !url.includes("/summary"));
+
+function Location() {
+  return <output data-testid="location">{useLocation().search}</output>;
+}
+
+function renderTasks(entry = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={initialEntries}>
+      <MemoryRouter initialEntries={[entry]}>
         <Routes>
-          <Route path="/" element={<Tasks />} />
           <Route
-            path="/tasks/:id"
-            element={<h1>Tarefa aberta</h1>}
+            path="/"
+            element={
+              <>
+                <Tasks />
+                <Location />
+              </>
+            }
           />
-          <Route path="/tasks/new" element={<h1>Nova tarefa</h1>} />
+          <Route path="/tasks/:id" element={<h1>Task opened</h1>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -49,100 +78,117 @@ describe("Tasks", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows a loading state before the first response arrives", () => {
-    vi.mocked(fetch).mockReturnValue(new Promise(() => {})); // never resolves
+  it("titles the page, offers one New task action and announces loading", () => {
+    vi.mocked(fetch).mockReturnValue(new Promise(() => {}));
     renderTasks();
-    expect(screen.getByText(/carregando tarefas/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Tasks" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "New task" })).toHaveAttribute("href", "/tasks/new");
+    expect(screen.getAllByText(/loading/i).length).toBeGreaterThan(0);
   });
 
-  it("shows an empty state with an action when there are no tasks", async () => {
-    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(page([])), { status: 200 }));
+  it("shows the status counts, zero for a status with no task", async () => {
+    serve([task()]);
     renderTasks();
-    expect(await screen.findByText(/nenhuma tarefa ainda/i)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /submeter tarefa/i })).toHaveAttribute(
-      "href",
-      "/tasks/new",
-    );
+    const summary = await screen.findByRole("region", { name: /summary/i });
+    const tile = (label: string) => within(summary).getByText(label).parentElement;
+    expect(tile("Waiting for approval")).toHaveTextContent("0");
+    expect(tile("Running")).toHaveTextContent("2");
+    expect(tile("Failed")).toHaveTextContent("3");
+    expect(tile("Succeeded")).toHaveTextContent("4");
+    expect(tile("Total")).toHaveTextContent("9");
   });
 
-  it("shows an error state with a retry action on failure", async () => {
-    vi.mocked(fetch).mockResolvedValue(new Response("boom", { status: 500 }));
+  it("renders a row with status, repository, cost and a link to the task", async () => {
+    serve([task({ status: "FAILED", target_repo: "acme/web" })]);
     renderTasks();
-    expect(await screen.findByText(/falha ao carregar/i)).toBeInTheDocument();
-
-    vi.mocked(fetch).mockResolvedValue(
-      new Response(JSON.stringify(page([task()])), { status: 200 }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: /tentar de novo/i }));
-    expect(await screen.findByText("faz algo importante")).toBeInTheDocument();
-  });
-
-  it("renders one row per task with a status badge and a link to its detail page", async () => {
-    vi.mocked(fetch).mockResolvedValue(
-      new Response(JSON.stringify(page([task({ status: "FAILED" })])), { status: 200 }),
-    );
-    renderTasks();
-
-    const row = await screen.findByRole("row", { name: /faz algo importante/i });
+    const row = await screen.findByRole("row", { name: /do something important/i });
     expect(within(row).getByText("Failed")).toBeInTheDocument();
-    expect(within(row).getByRole("link")).toHaveAttribute(
+    expect(within(row).getByText("acme/web")).toBeInTheDocument();
+    expect(within(row).getByText("$0.125")).toBeInTheDocument();
+    expect(within(row).getByText("—")).toBeInTheDocument(); // no trace
+    expect(within(row).getByRole("link", { name: "do something important" })).toHaveAttribute(
       "href",
-      "/tasks/11111111-1111-1111-1111-111111111111",
+      `/tasks/${ID}`,
     );
   });
 
-  it("uses --surface-raised for the table header and a row's hover state (DESIGN.md)", async () => {
-    vi.mocked(fetch).mockResolvedValue(
-      new Response(JSON.stringify(page([task()])), { status: 200 }),
-    );
+  it("links a traced task to Jaeger in a new tab", async () => {
+    serve([task({ trace_id: "abc123" })]);
     renderTasks();
-
-    const row = await screen.findByRole("row", { name: /faz algo importante/i });
-    expect(row).toHaveClass("hover:bg-surface-raised");
-    const headerRow = screen.getByRole("row", { name: /especificação/i });
-    expect(headerRow).toHaveClass("bg-surface-raised");
+    const link = await screen.findByRole("link", { name: "Trace" });
+    expect(link).toHaveAttribute("href", "http://localhost:16686/trace/abc123");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
 
-  it("gives secondary buttons a --border-control border (DESIGN.md)", async () => {
-    vi.mocked(fetch).mockResolvedValue(new Response("boom", { status: 500 }));
+  it("says there are no tasks yet", async () => {
+    serve([]);
     renderTasks();
-    expect(await screen.findByRole("button", { name: /tentar de novo/i })).toHaveClass(
-      "border-border-control",
-    );
-
-    vi.mocked(fetch).mockResolvedValue(
-      new Response(JSON.stringify(page([task()], "cursor-1")), { status: 200 }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: /tentar de novo/i }));
-    expect(await screen.findByRole("button", { name: /carregar mais/i })).toHaveClass(
-      "border-border-control",
-    );
+    expect(await screen.findByText("No tasks yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
   });
 
-  it("keeps the status filter in the URL so the view deep-links", async () => {
-    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(page([])), { status: 200 }));
-    renderTasks();
-    await screen.findByText(/nenhuma tarefa ainda/i);
+  it("says nothing matches the filters, and clears them", async () => {
+    serve([]);
+    renderTasks("/?q=zzz&status=FAILED");
+    expect(await screen.findByText("No task matches these filters.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Search")).toHaveValue("zzz");
+    expect(screen.getByLabelText("Status")).toHaveValue("FAILED");
+    expect(listUrls()[0]).toContain("status=FAILED&q=zzz");
 
-    await userEvent.selectOptions(screen.getByLabelText(/status/i), "FAILED");
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
 
-    await waitFor(() => {
-      const lastUrl = String(vi.mocked(fetch).mock.calls.at(-1)?.[0]);
-      expect(lastUrl).toContain("status=FAILED");
-    });
+    expect(await screen.findByText("No tasks yet.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Search")).toHaveValue("");
+    expect(screen.getByTestId("location")).toBeEmptyDOMElement();
   });
 
-  it("lets a keyboard user reach and activate a row's link", async () => {
-    vi.mocked(fetch).mockResolvedValue(
-      new Response(JSON.stringify(page([task()])), { status: 200 }),
-    );
-    renderTasks();
-    const link = await screen.findByRole("link", { name: /faz algo importante/i });
+  it("debounces the search into the URL and keeps the status filter", async () => {
+    serve([task()]);
+    renderTasks("/?status=RUNNING");
+    await screen.findByText("do something important");
 
+    await userEvent.type(screen.getByLabelText("Search"), "a b&c");
+
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent("?status=RUNNING&q=a+b%26c"),
+    );
+    await waitFor(() => expect(listUrls().at(-1)).toContain("status=RUNNING&q=a+b%26c"));
+    // One request per settled search, not one per keystroke.
+    expect(listUrls().filter((url) => url.includes("q="))).toHaveLength(1);
+  });
+
+  it("shows an error with a retry action", async () => {
+    serve([], { status: 500 });
+    renderTasks();
+    expect(await screen.findByText(/could not load tasks/i)).toBeInTheDocument();
+
+    serve([task()]);
+    await userEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]);
+    expect(await screen.findByText("do something important")).toBeInTheDocument();
+  });
+
+  it("shows the forbidden state on a 403", async () => {
+    serve([], { status: 403 });
+    renderTasks();
+    expect(await screen.findByText(/don't have permission/i)).toBeInTheDocument();
+    expect(screen.getByText("tasks:read")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Search")).not.toBeInTheDocument();
+  });
+
+  it("loads the next page with its cursor", async () => {
+    serve([task()], { nextCursor: "cursor-1" });
+    renderTasks();
+    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(listUrls().at(-1)).toContain("cursor=cursor-1"));
+  });
+
+  it("lets a keyboard user open a task", async () => {
+    serve([task()]);
+    renderTasks();
+    const link = await screen.findByRole("link", { name: "do something important" });
     link.focus();
-    expect(link).toHaveFocus();
     await userEvent.keyboard("{Enter}");
-
-    expect(await screen.findByRole("heading", { name: "Tarefa aberta" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Task opened" })).toBeInTheDocument();
   });
 });
