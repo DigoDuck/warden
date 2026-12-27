@@ -19,7 +19,7 @@ export function PageHeader({ title, description, actions, documentTitle = title 
     <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
       <div>
         <h1>{title}</h1>
-        {description && <p className="max-w-[72ch] text-fg-muted">{description}</p>}
+        {description && <p className="mt-1 max-w-[72ch] text-fg-muted">{description}</p>}
       </div>
       {actions && <div className="flex gap-2">{actions}</div>}
     </header>

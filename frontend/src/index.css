@@ -88,6 +88,13 @@
     outline-offset: 2px;
   }
 
+  /* The shell moves focus to the h1 on a route change so a screen reader announces the new
+     page. Chromium treats that scripted focus as keyboard focus and draws the ring around a
+     heading nobody can act on. Only elements taken out of the Tab order lose it. */
+  h1[tabindex="-1"]:focus {
+    outline: none;
+  }
+
   a {
     color: var(--color-info);
   }
