@@ -110,7 +110,7 @@ describe("Approvals", () => {
 
     expect(await screen.findByText("make deploy")).toBeInTheDocument();
     expect(screen.getByText("cmd")).toBeInTheDocument();
-    expect(screen.getByText("Generated")).toBeInTheDocument();
+    expect(screen.getByText(/^Generated/)).toBeInTheDocument();
     expect(screen.queryByText(/diff preview/i)).not.toBeInTheDocument();
   });
 
