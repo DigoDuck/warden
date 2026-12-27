@@ -1,4 +1,5 @@
-"""POST /tasks, GET /tasks, GET /tasks/{id}, GET /tasks/{id}/events, GET /tasks/{id}/stream,
+"""POST /tasks, GET /tasks, GET /tasks/summary,
+GET /tasks/{id}, GET /tasks/{id}/events, GET /tasks/{id}/stream,
 GET /tasks/{id}/evidence.
 
 No agent logic here (briefing §10): this module validates input, calls
@@ -18,7 +19,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import ColumnElement, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from warden import audit
@@ -33,6 +34,7 @@ from warden.api.schemas import (
     TaskListItemOut,
     TaskListOut,
     TaskOut,
+    TaskSummaryOut,
     VerdictOut,
 )
 from warden.core import cancel, queue
@@ -73,6 +75,11 @@ def _user_id_of(claims: Claims) -> uuid.UUID:
 
 def _visible_to(task: Task, claims: Claims, user_id: uuid.UUID) -> bool:
     return task.user_id == user_id or "admin" in claims.scopes
+
+
+def _visibility(claims: Claims) -> list[ColumnElement[bool]]:
+    """`_visible_to` as a WHERE clause, for the queries that return many tasks."""
+    return [] if "admin" in claims.scopes else [Task.user_id == _user_id_of(claims)]
 
 
 async def _task_or_404(
@@ -170,15 +177,24 @@ async def list_tasks(
     status: Annotated[str | None, Query()] = None,
     cursor: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(gt=0, le=_MAX_TASKS_PAGE)] = 50,
+    # NUL is refused here because Postgres refuses it in any text value, which would be a 500.
+    q: Annotated[str | None, Query(max_length=200, pattern=r"^[^\x00]*$")] = None,
 ) -> TaskListOut:
     if status is not None and status not in TASK_STATUSES:
         raise HTTPException(422, f"status must be one of {TASK_STATUSES}")
 
-    conditions = []
-    if "admin" not in claims.scopes:
-        conditions.append(Task.user_id == _user_id_of(claims))
+    conditions = _visibility(claims)
     if status is not None:
         conditions.append(Task.status == status)
+    if q:
+        # `autoescape` makes `%` and `_` in the user's text literal instead of wildcards, so
+        # "100%" finds "100%" and not "100 tests".
+        conditions.append(
+            or_(
+                Task.spec.icontains(q, autoescape=True),
+                Task.target_repo.icontains(q, autoescape=True),
+            )
+        )
     if cursor is not None:
         cursor_created_at, cursor_id = _decode_cursor(cursor)
         # Row-value comparison: matches the (created_at DESC, id DESC) order below, so
@@ -195,6 +211,20 @@ async def list_tasks(
         )
     ).all()
 
+    # One grouped query for the page. It is scoped by the ids selected above, which already
+    # passed the visibility rule, so it cannot sum another user's calls into a row.
+    costs: dict[uuid.UUID, Decimal] = dict(
+        (
+            await session.execute(
+                select(ModelCall.task_id, func.sum(ModelCall.cost_usd))
+                .where(ModelCall.task_id.in_([row.id for row in rows]))
+                .group_by(ModelCall.task_id)
+            )
+        )
+        .tuples()
+        .all()
+    )
+
     next_cursor = _encode_cursor(rows[-1].created_at, rows[-1].id) if len(rows) == limit else None
     return TaskListOut(
         tasks=[
@@ -206,6 +236,8 @@ async def list_tasks(
                 created_at=row.created_at,
                 started_at=row.started_at,
                 finished_at=row.finished_at,
+                cost_usd=costs.get(row.id, Decimal(0)),
+                trace_id=row.trace_id,
             )
             for row in rows
         ],
@@ -286,6 +318,20 @@ async def submit_task(
 
     await session.commit()
     return await _to_task_out(session, task)
+
+
+# Must stay declared above "/{task_id}": routes match in order, and the other way round
+# "summary" would be parsed as a task id and answered with a 422.
+@router.get("/summary", response_model=TaskSummaryOut)
+async def summarize_tasks(
+    session: SessionDep,
+    claims: Annotated[Claims, Depends(require_scope("tasks:read"))],
+) -> TaskSummaryOut:
+    rows = await session.execute(
+        select(Task.status, func.count()).where(*_visibility(claims)).group_by(Task.status)
+    )
+    by_status: dict[str, int] = dict(rows.tuples().all())
+    return TaskSummaryOut(total=sum(by_status.values()), by_status=by_status)
 
 
 @router.get("/{task_id}", response_model=TaskOut)
