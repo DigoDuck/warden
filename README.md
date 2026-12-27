@@ -26,7 +26,7 @@ Só precisa de Docker (Compose v2). Sem `uv`, sem Node, sem chave: o worker usa 
 
 ```bash
 docker compose up -d --build   # db, migrações, chave JWT, api, worker e UI
-docker compose exec api python -m warden.api.user_token   --email voce@exemplo.com --scopes tasks:write tasks:read audit:read --role worker
+docker compose exec api python -m warden.api.user_token   --email voce@exemplo.com --scopes tasks:write tasks:read audit:read policies:read --role worker
 ```
 
 1. Abra <http://localhost:5180>, vá em **Configurações** e cole o token impresso acima.
