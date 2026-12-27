@@ -191,7 +191,7 @@ export function Tasks() {
         (filtered ? (
           <EmptyState title="No task matches these filters." action={<Button onClick={clearFilters}>Clear filters</Button>} />
         ) : (
-          <EmptyState title="No tasks yet." description="Submit one with New task." />
+          <EmptyState title="No tasks yet." action={<ButtonLink to="/tasks/new">New task</ButtonLink>} />
         ))}
 
       {tasks.length > 0 && (
