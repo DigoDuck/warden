@@ -125,6 +125,8 @@ describe("Tasks", () => {
     serve([]);
     renderTasks();
     expect(await screen.findByText("No tasks yet.")).toBeInTheDocument();
+    // DESIGN.md: an empty state carries its action, besides the one in the header.
+    expect(screen.getAllByRole("link", { name: "New task" })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
   });
 
