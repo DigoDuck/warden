@@ -42,8 +42,11 @@ SessionDep = Annotated[AsyncSession, Depends(get_session)]
 KeysDep = Annotated[KeyPair, Depends(get_keys)]
 
 
-def require_scope(scope: str) -> Callable[..., Awaitable[Claims]]:
+def require_scope(scope: str | None) -> Callable[..., Awaitable[Claims]]:
     """Build a dependency that authenticates the bearer token and demands `scope`.
+
+    `None` demands a valid user token and no particular scope: `/me` and `/auth/logout`
+    are about the caller's own session, whatever its role.
 
     Only `typ == "user"` tokens are accepted: an agent token is minted for one run of one
     task (`identity/jwt.py`), never for a person driving this API. Rejected as 403, not 401:
@@ -71,7 +74,9 @@ def require_scope(scope: str) -> Callable[..., Awaitable[Claims]]:
                 401, "invalid or expired token", headers=_UNAUTHENTICATED_HEADERS
             ) from exc
         except InsufficientScope as exc:
-            raise HTTPException(403, "token lacks required scope") from exc
+            # Names the scope: it is the route's own requirement, not a secret, and it is
+            # what lets the UI say what is missing instead of guessing.
+            raise HTTPException(403, f"missing scope: {scope}") from exc
         if claims.typ != "user":
             raise HTTPException(403, "only user tokens are accepted here")
         return claims

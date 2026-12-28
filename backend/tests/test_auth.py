@@ -433,9 +433,12 @@ async def test_the_database_refuses_a_role_outside_the_three(session: AsyncSessi
     session.add(User(email="root@warden.test", password_hash="!", role="root"))
     with pytest.raises(IntegrityError):
         await session.flush()
+    await session.rollback()  # the `clean` fixture reuses this session for its TRUNCATE
 
 
-@pytest.mark.parametrize(("role", "effect"), [("admin", "allow"), ("worker", "allow"), ("user", "deny")])
+@pytest.mark.parametrize(
+    ("role", "effect"), [("admin", "allow"), ("worker", "allow"), ("user", "deny")]
+)
 def test_an_admin_may_have_code_changed_like_a_worker(role: str, effect: str) -> None:
     decision = load_policy(DEFAULT_POLICY_FILE).evaluate(
         PolicyContext(tool="write_file", path="src/app.py", user=UserRef(role=role))

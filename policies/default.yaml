@@ -58,14 +58,14 @@ rules:
 
   - id: write-source
     effect: allow
-    reason: "a worker may edit source and tests"
+    reason: "a worker or an admin may have source and tests edited"
     scopes: [repo:write]
     when:
       tool: [write_file, apply_patch]
       path:
         - "src/**"
         - "tests/**"
-      user.role: worker
+      user.role: [worker, admin]
 
   - id: run-project-commands
     effect: allow

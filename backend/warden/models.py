@@ -59,14 +59,33 @@ def _pk() -> Mapped[uuid.UUID]:
     return mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
 
 
+# One column, three roles (ADR-039). `identity/roles.py` maps each to its API scopes, and
+# the policy reads the same value as `user.role` (ADR-030).
+USER_ROLES = ("user", "worker", "admin")
+
+
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        # Constraint before code: a role outside the map would be a user no login can give
+        # scopes to, and a typo in one is a privilege nobody decided on.
+        CheckConstraint(
+            "role IN (" + ", ".join(f"'{r}'" for r in USER_ROLES) + ")", name="ck_users_role"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = _pk()
     email: Mapped[str] = mapped_column(String(320), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Consecutive wrong passwords, and until when login is refused because of them. In the
+    # row rather than in memory: it has to hold across API processes and restarts, and there
+    # is no Redis (`identity/accounts.py::authenticate`).
+    failed_logins: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Disabled, never deleted: tasks and the audit trail keep naming this user.
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
 
 class Task(Base):
