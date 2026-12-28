@@ -5,10 +5,8 @@ Thin on purpose: the rules (lockout, constant cost, what a role may do) live in
 """
 
 import uuid
-from datetime import UTC, datetime
 from typing import Annotated
 
-import jwt
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from warden import identity
@@ -37,13 +35,13 @@ async def login(body: LoginIn, session: SessionDep, keys: KeysDep) -> LoginOut:
     token = await identity.issue_user_token(
         session, keys, user, scopes=scopes, ttl_seconds=accounts.SESSION_TTL_SECONDS
     )
+    # Read back through verify() instead of recomputing now + ttl: the client is told the
+    # expiry the token really carries, and nothing here decodes a token without checking it.
+    claims = await identity.verify(session, keys, token)
     await session.commit()
-    # Read back from the token we just signed instead of recomputing now + ttl: the client
-    # is told the expiry the token really carries.
-    expires_at = jwt.decode(token, options={"verify_signature": False})["exp"]
     return LoginOut(
         token=token,
-        expires_at=datetime.fromtimestamp(expires_at, tz=UTC),
+        expires_at=claims.exp,
         user=MeOut(id=user.id, email=user.email, role=user.role, scopes=scopes),
     )
 
