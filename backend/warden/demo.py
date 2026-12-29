@@ -65,7 +65,7 @@ async def main(kind: str | None) -> int:
     async with session_factory() as session:
         # A demo user per run keeps the unique email constraint honest without needing
         # fixtures or a login flow, neither of which exists yet.
-        user = User(email=f"demo-{uuid4()}@warden.local", password_hash="demo", role="submitter")
+        user = User(email=f"demo-{uuid4()}@warden.local", password_hash="demo", role="user")
         session.add(user)
         await session.flush()
 

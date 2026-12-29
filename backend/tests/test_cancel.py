@@ -32,7 +32,7 @@ async def empty_queue(session: AsyncSession) -> AsyncIterator[None]:
 
 
 async def _a_user(session: AsyncSession) -> User:
-    user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="submitter")
+    user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="user")
     session.add(user)
     await session.flush()
     return user
