@@ -7,19 +7,30 @@ which calls need a human at all, the policy engine.
 """
 
 import uuid
-from typing import Annotated
+from decimal import Decimal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from warden.api.approval_schemas import ApprovalDecisionIn, ApprovalOut
+from warden.api.approval_schemas import (
+    ApprovalDecisionIn,
+    ApprovalDetailOut,
+    ApprovalOut,
+    DiffPreview,
+)
 from warden.api.deps import SessionDep, require_scope
 from warden.core import approvals
+from warden.core.loop import PER_CALL_TOKEN_TTL_SECONDS
 from warden.identity import Claims
-from warden.models import Approval
+from warden.models import Approval, Evidence, ModelCall, User
 
 router = APIRouter(prefix="/approvals", tags=["approvals"])
+
+# The evidence row keeps up to 100,000 characters (verify/runner.py) and the queue is polled
+# every few seconds: the preview is shorter, the task page has the rest.
+MAX_DIFF_PREVIEW_CHARS = 20_000
 
 
 def _out(row: Approval) -> ApprovalOut:
@@ -35,16 +46,76 @@ def _out(row: Approval) -> ApprovalOut:
     )
 
 
-@router.get("", response_model=list[ApprovalOut])
+def _is_publication(row: Approval) -> bool:
+    # The id `core/loop.py::_publish` gives its own call (ADR-028). The agent has no
+    # `github.open_pr` tool, so no call of the model's can be waiting under this pair.
+    return row.tool == "github.open_pr" and row.tool_call_id == f"publish-{row.task_id}"
+
+
+def _preview(payload: dict[str, Any]) -> DiffPreview | None:
+    if payload.get("status") != "ok":
+        return None
+    patch = str(payload.get("patch", ""))
+    return DiffPreview(
+        patch=patch[:MAX_DIFF_PREVIEW_CHARS],
+        truncated=bool(payload.get("patch_truncated")) or len(patch) > MAX_DIFF_PREVIEW_CHARS,
+        files_changed=payload.get("files_changed", 0),
+        additions=payload.get("additions", 0),
+        deletions=payload.get("deletions", 0),
+    )
+
+
+@router.get("", response_model=list[ApprovalDetailOut])
 async def list_approvals(
     session: SessionDep,
     claims: Annotated[Claims, Depends(require_scope("approvals:read"))],
-    status: Annotated[str, Query()] = "pending",
-) -> list[ApprovalOut]:
-    rows = await session.scalars(
-        select(Approval).where(Approval.status == status).order_by(Approval.requested_at)
+    status: Annotated[Literal["pending", "approved", "rejected"], Query()] = "pending",
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[ApprovalDetailOut]:
+    query = (
+        select(Approval, User.email)
+        .outerjoin(User, User.id == Approval.decided_by)
+        .where(Approval.status == status)
     )
-    return [_out(row) for row in rows]
+    if status == "pending":
+        # Never cut: the sidebar counts this list, and it is at most one row per task.
+        query = query.order_by(Approval.requested_at)
+    else:
+        query = query.order_by(Approval.decided_at.desc(), Approval.id).limit(limit)
+    rows = (await session.execute(query)).all()
+
+    # One grouped query each for the whole list, never one per row.
+    cost_rows = await session.execute(
+        select(ModelCall.task_id, func.sum(ModelCall.cost_usd))
+        .where(ModelCall.task_id.in_([row.task_id for row, _ in rows]))
+        .group_by(ModelCall.task_id)
+    )
+    costs: dict[uuid.UUID, Decimal] = {task_id: cost for task_id, cost in cost_rows}
+    publishing = [row.task_id for row, _ in rows if status == "pending" and _is_publication(row)]
+    # The very evidence `_publish` compares the workspace against before it sends anything.
+    diffs = {
+        evidence.task_id: _preview(evidence.payload)
+        for evidence in await session.scalars(
+            select(Evidence).where(Evidence.kind == "diff", Evidence.task_id.in_(publishing))
+        )
+    }
+
+    return [
+        ApprovalDetailOut(
+            **_out(row).model_dump(),
+            task_cost_usd=costs.get(row.task_id, Decimal(0)),
+            # What `core/loop.py` mints once approved, its `tool:<name>` fallback included.
+            # The policy is evaluated again at that moment, so this is the decision as asked.
+            released_scopes=row.scopes or [f"tool:{row.tool}"],
+            token_ttl_seconds=PER_CALL_TOKEN_TTL_SECONDS,
+            is_publication=_is_publication(row),
+            diff=diffs.get(row.task_id) if _is_publication(row) else None,
+            decided_at=row.decided_at,
+            decided_by_email=email,
+            note=row.note,
+        )
+        for row, email in rows
+    ]
 
 
 def _user_id_of(claims: Claims) -> uuid.UUID:

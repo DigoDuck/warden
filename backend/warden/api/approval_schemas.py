@@ -7,6 +7,7 @@ wave. Same conventions as api/schemas.py: Pydantic v2, `extra="forbid"` on every
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +24,34 @@ class ApprovalOut(BaseModel):
     reason: str
     status: str
     requested_at: datetime
+
+
+class DiffPreview(BaseModel):
+    """The `diff` evidence of a publication, bounded for a list that is polled."""
+
+    patch: str
+    truncated: bool
+    files_changed: int
+    additions: int
+    deletions: int
+
+
+class ApprovalDetailOut(ApprovalOut):
+    """A row of `GET /approvals`: the approval plus what a reviewer decides on. A subclass, so
+    the approve and reject responses stay exactly `ApprovalOut`."""
+
+    # Every model call of the task up to now, not up to when the approval was requested.
+    task_cost_usd: Decimal
+    released_scopes: list[str]
+    token_ttl_seconds: int
+    # True for the control plane's own pull request (ADR-028), where rejecting cancels the
+    # task. False for an agent's call, where rejecting only refuses that call (ADR-022).
+    is_publication: bool
+    # Null for anything that is not a pending publication with a successful diff check.
+    diff: DiffPreview | None
+    decided_at: datetime | None
+    decided_by_email: str | None
+    note: str | None
 
 
 class ApprovalDecisionIn(BaseModel):
