@@ -113,6 +113,12 @@ describe("Metrics", () => {
     expect(screen.queryByRole("button", { name: /try again/i })).not.toBeInTheDocument();
   });
 
+  it("names the scope the 403 body asks for", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ detail: "missing scope: other:scope" }), { status: 403 }));
+    renderMetrics();
+    expect(await screen.findByText("other:scope")).toBeInTheDocument();
+  });
+
   it("asks for the selected period", async () => {
     vi.mocked(fetch).mockResolvedValue(ok(summary()));
     renderMetrics();

@@ -69,3 +69,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
   }
   return (await response.json()) as T;
 }
+
+export function missingScope(_error: unknown): string | undefined {
+  return undefined;
+}

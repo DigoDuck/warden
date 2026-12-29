@@ -217,4 +217,10 @@ describe("Policies", () => {
     expect(await screen.findByText(/don't have permission/i)).toBeInTheDocument();
     expect(screen.getByText("policies:read")).toBeInTheDocument();
   });
+
+  it("names the scope the 403 body asks for", async () => {
+    vi.mocked(fetch).mockResolvedValue(reply({ detail: "missing scope: other:scope" }, 403));
+    renderPolicies();
+    expect(await screen.findByText("other:scope")).toBeInTheDocument();
+  });
 });
