@@ -12,7 +12,7 @@ dependencies = [
     "anthropic>=1.0",
     "pyyaml>=6.0",
     "docker>=7.2.0",
-    "pyjwt[crypto]>=2.10",
+    "pyjwt[crypto]>=2.15.1",
     "fastapi>=0.141.1",
     "uvicorn[standard]>=0.53.0",
     # tools/github.py talks to the GitHub REST Git Data API over HTTP (ADR-025); moved out
