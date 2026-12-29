@@ -1,29 +1,41 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { ApiError, apiFetch } from "../api/client";
 import type { TaskOut } from "../api/types";
+import { CostPanel } from "../components/CostPanel";
 import { DecisionPanel } from "../components/DecisionPanel";
+import { DiffPanel } from "../components/DiffPanel";
 import { EvidencePanel } from "../components/EvidencePanel";
+import { PanelLoading } from "../components/PanelState";
 import { ProvenanceBadge } from "../components/ProvenanceBadge";
 import { StatusBadge } from "../components/StatusBadge";
 import { Tabs } from "../components/Tabs";
 import { Timeline } from "../components/Timeline";
+import {
+  Button,
+  ButtonLink,
+  Card,
+  ConfirmDialog,
+  DescriptionList,
+  EmptyState,
+  ErrorState,
+  ForbiddenState,
+  PageHeader,
+  useToast,
+} from "../components/ui";
 import { useTaskEventStream, type StreamedEvent, type StreamStatus } from "../hooks/useTaskEventStream";
+import { formatDateTime, formatDuration, formatNumber, formatUsd } from "../lib/format";
+import { traceUrl } from "../lib/jaeger";
 import { TERMINAL_STATUSES } from "../lib/taskStatuses";
 
-
 const POLL_INTERVAL_MS = 4000;
+const MAX_TITLE = 80;
 
-// Where the browser opens a trace (ADR-033). Read when the frontend is built, and opened by the
-// browser, so it is the host's address of Jaeger (Compose publishes it on WARDEN_JAEGER_PORT).
-const JAEGER_URL = (import.meta.env.VITE_JAEGER_URL ?? "http://localhost:16686").replace(/\/$/, "");
-
-// Kept as the exact string from tasks.cost_usd (a Postgres NUMERIC, serialised as a
-// string): parsing it through Number and reformatting would risk the very floating-point
-// rounding the backend's Decimal column exists to avoid (see warden/models.py::ModelCall).
-function formatCost(cost: string): string {
-  return `US$ ${cost}`;
+/** A task has no title of its own: the first line of its spec stands in, like a commit subject. */
+function titleOf(spec: string): string {
+  const line = spec.trim().split("\n")[0].trim();
+  return line.length > MAX_TITLE ? `${line.slice(0, MAX_TITLE).trimEnd()}…` : line || "Task";
 }
 
 function PlanList({ title, items }: { title: string; items: string[] }) {
@@ -40,41 +52,32 @@ function PlanList({ title, items }: { title: string; items: string[] }) {
   );
 }
 
-// ADR-031: the planner's advice is model output, so it carries "Gerado" like the coder's summary
+// ADR-031: the planner's advice is model output, so it carries "Generated" like the coder's summary
 // and the reviewer's verdict. It is context for the spec, never evidence: nothing here says the
 // coder followed it.
 function PlanSection({ plan }: { plan: TaskOut["plan"] }) {
-  // No heading and no "Gerado" badge when there is nothing generated to label.
-  if (!plan) return <p className="text-fg-muted">Sem plano para esta tarefa.</p>;
+  // No heading and no badge when there is nothing generated to label.
+  if (!plan) return <p className="text-fg-muted">No plan for this task.</p>;
   return (
-    <section aria-labelledby="spec-plan" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-3">
-        <h3 id="spec-plan" className="text-sm font-semibold">
-          Plano do planner
-        </h3>
-        <ProvenanceBadge kind="gerado" />
-      </div>
-      <PlanList title="Passos" items={plan.steps} />
-      <PlanList title="Arquivos prováveis" items={plan.likely_files} />
-      <PlanList title="Riscos" items={plan.risks} />
-      <PlanList title="Testes a criar" items={plan.tests_to_add} />
+    <section aria-label="Planner plan">
+      <Card title="Planner plan" actions={<ProvenanceBadge kind="generated" />}>
+        <div className="flex flex-col gap-2">
+          <PlanList title="Steps" items={plan.steps} />
+          <PlanList title="Likely files" items={plan.likely_files} />
+          <PlanList title="Risks" items={plan.risks} />
+          <PlanList title="Tests to add" items={plan.tests_to_add} />
+        </div>
+      </Card>
     </section>
   );
 }
 
 function SpecPanel({ task }: { task: TaskOut }) {
   return (
-    <div className="flex flex-col gap-6">
-      <dl className="flex flex-col gap-2">
-        <div>
-          <dt className="text-fg-muted">Especificação</dt>
-          <dd className="whitespace-pre-wrap">{task.spec}</dd>
-        </div>
-        <div>
-          <dt className="text-fg-muted">Repositório alvo</dt>
-          <dd className="font-mono text-xs">{task.target_repo ?? "—"}</dd>
-        </div>
-      </dl>
+    <div className="flex flex-col gap-4">
+      <Card title="Specification">
+        <p className="max-w-[72ch] whitespace-pre-wrap wrap-anywhere">{task.spec}</p>
+      </Card>
       <PlanSection plan={task.plan} />
     </div>
   );
@@ -82,9 +85,9 @@ function SpecPanel({ task }: { task: TaskOut }) {
 
 // The stream itself is owned by TaskDetail, not this panel (see the Tabs call below): Tabs
 // unmounts an inactive panel, and mounting useTaskEventStream *inside* this component would
-// tear the connection down and reconnect from seq 0 every time Spec or Custo is shown
-// instead. This panel only ever renders whatever the page hands it.
-function ExecucaoPanel({
+// tear the connection down and reconnect from seq 0 every time another tab is shown instead.
+// This panel only ever renders whatever the page hands it.
+function TimelinePanel({
   events,
   status,
   onRetry,
@@ -95,32 +98,44 @@ function ExecucaoPanel({
 }) {
   return (
     <div className="flex flex-col gap-3">
-      {status === "error" && <p role="alert">Conexão perdida, tentando reconectar…</p>}
-      {status === "failed" && (
-        <div role="alert" className="flex items-center gap-3">
-          <p>Não foi possível manter a conexão com os eventos.</p>
-          <button type="button" className="border-border-control" onClick={onRetry}>
-            Tentar de novo
-          </button>
-        </div>
-      )}
-      <Timeline events={events} />
+      {status === "error" && <p role="alert">Connection lost, reconnecting…</p>}
+      {status === "failed" && <ErrorState message="Could not keep the event connection open." onRetry={onRetry} />}
+      {status === "connecting" && events.length === 0 ? <PanelLoading /> : <Timeline events={events} />}
     </div>
   );
 }
 
-function CustoPanel({ task }: { task: TaskOut }) {
+function Metadata({ task }: { task: TaskOut }) {
   return (
-    <dl className="flex flex-col gap-2">
-      <div>
-        <dt className="text-fg-muted">Custo</dt>
-        <dd className="tabular-nums">{formatCost(task.cost_usd)}</dd>
-      </div>
-      <div>
-        <dt className="text-fg-muted">Iterações</dt>
-        <dd className="tabular-nums">{task.iterations}</dd>
-      </div>
-    </dl>
+    <aside aria-label="Task details" className="xl:col-start-2 xl:row-start-1">
+      <Card>
+        <DescriptionList
+          items={[
+            { label: "Status", value: <StatusBadge status={task.status} /> },
+            { label: "Task ID", value: task.id, mono: true },
+            { label: "Repository", value: task.target_repo ?? "—", mono: true },
+            { label: "Created", value: formatDateTime(task.created_at) },
+            { label: "Started", value: formatDateTime(task.started_at) },
+            { label: "Finished", value: formatDateTime(task.finished_at) },
+            { label: "Duration", value: formatDuration(task.started_at, task.finished_at) },
+            { label: "Cost", value: formatUsd(task.cost_usd) },
+            { label: "Iterations", value: formatNumber(task.iterations) },
+            {
+              label: "Trace",
+              // No link when the task was not traced: a link to a trace that does not exist is a
+              // dead end in a different tab. noopener: it opens another origin.
+              value: task.trace_id ? (
+                <a href={traceUrl(task.trace_id)} target="_blank" rel="noopener noreferrer">
+                  Open in Jaeger
+                </a>
+              ) : (
+                "—"
+              ),
+            },
+          ]}
+        />
+      </Card>
+    </aside>
   );
 }
 
@@ -131,10 +146,11 @@ export function TaskDetail() {
   // bearer token to another endpoint.
   const taskPath = encodeURIComponent(id ?? "");
   const queryClient = useQueryClient();
-  const [cancelMessage, setCancelMessage] = useState<string | null>(null);
-  // Owned here, not inside the Execução tab's own panel: Tabs unmounts an inactive panel,
+  const toast = useToast();
+  const [confirming, setConfirming] = useState(false);
+  // Owned here, not inside the Timeline tab's own panel: Tabs unmounts an inactive panel,
   // and the connection (plus everything it already received) must survive a trip through
-  // Spec or Custo instead of reconnecting from seq 0 every time Execução is reselected.
+  // another tab instead of reconnecting from seq 0 every time Timeline is reselected.
   const stream = useTaskEventStream(id);
 
   const taskQuery = useQuery({
@@ -152,113 +168,105 @@ export function TaskDetail() {
       // The response body is the same TaskOut either way; only its resulting status tells
       // 200 (already stopped) apart from 202 (marked, still stopping) without needing
       // apiFetch to plumb the raw HTTP status code through for this one caller.
-      setCancelMessage(
-        task.status === "CANCELLED"
-          ? "Tarefa cancelada."
-          : "Cancelamento solicitado: a tarefa vai parar em breve.",
+      toast.show(
+        task.status === "CANCELLED" ? "Task cancelled" : "Cancel requested: the task will stop shortly",
       );
     },
-    onError: () => setCancelMessage("Falha ao cancelar a tarefa."),
+    onSettled: () => setConfirming(false),
   });
 
-  function handleCancel() {
-    if (window.confirm("Cancelar esta tarefa? Essa ação não pode ser desfeita.")) {
-      setCancelMessage(null);
-      cancelMutation.mutate();
-    }
-  }
-
-  if (!id) {
-    return (
-      <div>
-        <p role="alert">Id de tarefa inválido.</p>
-      </div>
-    );
-  }
-
   const task = taskQuery.data;
-  const cancelDisabled = cancelMutation.isPending || (task ? TERMINAL_STATUSES.has(task.status) : true);
+  const errorStatus = taskQuery.error instanceof ApiError ? taskQuery.error.status : undefined;
+  const cancelStatus = cancelMutation.error instanceof ApiError ? cancelMutation.error.status : undefined;
+  const title = task ? titleOf(task.spec) : "Task";
+
+  let problem = null;
+  if (errorStatus === 403) problem = <ForbiddenState scope="tasks:read" />;
+  else if (errorStatus === 404) {
+    problem = <EmptyState title="Task not found." action={<ButtonLink to="/">Back to tasks</ButtonLink>} />;
+  } else if (taskQuery.isError) {
+    problem = <ErrorState message="Could not load the task." status={errorStatus} onRetry={() => taskQuery.refetch()} />;
+  }
+
+  const live = task ? !TERMINAL_STATUSES.has(task.status) : false;
 
   return (
     <div>
-      <p>
-        <Link to="/">Tarefas</Link>
-      </p>
-      <h1>Tarefa {id}</h1>
+      {/* One header for every state: the shell focuses this h1 on navigation, before data. */}
+      <PageHeader
+        title={title}
+        documentTitle={title}
+        description={task && <StatusBadge status={task.status} />}
+        actions={
+          task && (
+            <Button
+              variant="danger"
+              disabled={!live || cancelMutation.isPending}
+              onClick={() => {
+                cancelMutation.reset();
+                setConfirming(true);
+              }}
+            >
+              Cancel task
+            </Button>
+          )
+        }
+      />
 
-      {taskQuery.isLoading && <p>Carregando tarefa…</p>}
-      {taskQuery.isError && (
-        <p role="alert">
-          {taskQuery.error instanceof ApiError && taskQuery.error.status === 404
-            ? "Tarefa não encontrada."
-            : "Falha ao carregar a tarefa."}
+      {cancelMutation.isError && (
+        <p role="alert" className="mb-4 text-danger">
+          Could not cancel the task
+          {cancelStatus === 403
+            ? ": missing scope tasks:write."
+            : cancelStatus === 409
+              ? ": it has already finished."
+              : ". Try again."}
         </p>
       )}
+      {problem && <div className="mb-4">{problem}</div>}
+      {taskQuery.isLoading && <PanelLoading />}
 
-      {task && (
-        <>
-          <div className="mt-2 flex flex-wrap items-center gap-4">
-            <StatusBadge status={task.status} />
-            <span className="tabular-nums text-sm text-fg-muted">{formatCost(task.cost_usd)}</span>
-            {/* No link when the task was not traced: a link to a trace that does not exist is a
-                dead end in a different tab. noopener: it opens another origin. */}
-            {task.trace_id && (
-              <a
-                href={`${JAEGER_URL}/trace/${encodeURIComponent(task.trace_id)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Trace
-              </a>
-            )}
-            <button
-              type="button"
-              className="bg-danger-solid text-fg"
-              onClick={handleCancel}
-              disabled={cancelDisabled}
-            >
-              {cancelMutation.isPending ? "Cancelando…" : "Cancelar tarefa"}
-            </button>
-          </div>
-          {cancelMessage && <p role="status">{cancelMessage}</p>}
-
-          <div className="mt-6">
+      {/* A failed poll keeps the last task on screen; a 403 or 404 does not. */}
+      {task && errorStatus !== 403 && errorStatus !== 404 && (
+        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
+          <Metadata task={task} />
+          <div className="min-w-0 xl:col-start-1 xl:row-start-1">
             <Tabs
-              label="Detalhe da tarefa"
-              // DESIGN.md "pronto quando" (semana 4): ver eventos chegando ao vivo sem
-              // precisar clicar em nada primeiro.
-              defaultTabId="execucao"
+              label="Task detail"
+              // Events arriving live are visible without a click.
+              defaultTabId="timeline"
               tabs={[
                 { id: "spec", label: "Spec", panel: <SpecPanel task={task} /> },
                 {
-                  id: "execucao",
-                  label: "Execução",
+                  id: "timeline",
+                  label: "Timeline",
                   // events/status/retry come from the page-level stream above, not a hook
                   // call inside this panel: that is what keeps the connection open and the
-                  // timeline intact while Spec or Custo is the visible tab.
-                  panel: (
-                    <ExecucaoPanel
-                      events={stream.events}
-                      status={stream.status}
-                      onRetry={stream.retry}
-                    />
-                  ),
+                  // timeline intact while another tab is visible.
+                  panel: <TimelinePanel events={stream.events} status={stream.status} onRetry={stream.retry} />,
                 },
-                { id: "custo", label: "Custo", panel: <CustoPanel task={task} /> },
-                {
-                  id: "evidencia",
-                  label: "Evidência",
-                  // `live`: a task still running or verifying keeps producing evidence.
-                  panel: (
-                    <EvidencePanel taskPath={taskPath} live={!TERMINAL_STATUSES.has(task.status)} />
-                  ),
-                },
-                { id: "decisao", label: "Decisão", panel: <DecisionPanel task={task} /> },
+                { id: "cost", label: "Cost", panel: <CostPanel taskPath={taskPath} live={live} /> },
+                { id: "diff", label: "Diff", panel: <DiffPanel taskPath={taskPath} live={live} /> },
+                { id: "evidence", label: "Evidence", panel: <EvidencePanel taskPath={taskPath} live={live} /> },
+                { id: "decision", label: "Decision", panel: <DecisionPanel task={task} /> },
               ]}
             />
           </div>
-        </>
+        </div>
       )}
+
+      <ConfirmDialog
+        open={confirming}
+        title="Cancel this task?"
+        confirmLabel="Cancel task"
+        cancelLabel="Keep running"
+        tone="danger"
+        busy={cancelMutation.isPending}
+        onConfirm={() => cancelMutation.mutate()}
+        onCancel={() => setConfirming(false)}
+      >
+        The agent stops and the task cannot be resumed. Cost so far: {formatUsd(task?.cost_usd)}.
+      </ConfirmDialog>
     </div>
   );
 }

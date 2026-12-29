@@ -84,10 +84,8 @@ class TaskOut(BaseModel):
 class TaskListItemOut(BaseModel):
     """The row shape for GET /tasks.
 
-    No `cost_usd`/`iterations` here on purpose: those come from an aggregate query per task
-    (`routes_tasks.py::_to_task_out`), and running one per row would turn a list endpoint
-    into N+1 queries. The task detail screen (`GET /tasks/{id}`) is where a viewer sees them;
-    the list only needs enough to link to it and to render state.
+    `cost_usd` comes from one grouped query for the whole page, never one per row. `iterations`
+    and the rest of `TaskOut` stay on the detail screen (`GET /tasks/{id}`).
     """
 
     id: uuid.UUID
@@ -97,6 +95,15 @@ class TaskListItemOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    cost_usd: Decimal
+    trace_id: str | None
+
+
+class TaskSummaryOut(BaseModel):
+    """Task counts over everything the caller may see. A status with no task is absent."""
+
+    total: int
+    by_status: dict[str, int]
 
 
 class TaskListOut(BaseModel):
@@ -130,6 +137,27 @@ class EvidenceOut(BaseModel):
 
 class EvidenceListOut(BaseModel):
     evidence: list[EvidenceOut]
+
+
+class CostGroupOut(BaseModel):
+    """The model calls of one task that share a purpose, or a model."""
+
+    name: str
+    calls: int
+    tokens_in: int
+    tokens_out: int
+    cost_usd: Decimal
+    # Summed over the calls that recorded one; None when none did, never a made-up zero.
+    latency_ms: int | None
+
+
+class TaskCostOut(BaseModel):
+    calls: int
+    tokens_in: int
+    tokens_out: int
+    cost_usd: Decimal
+    by_purpose: list[CostGroupOut]
+    by_model: list[CostGroupOut]
 
 
 class AuditVerifyOut(BaseModel):
