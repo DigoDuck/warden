@@ -43,7 +43,7 @@ from warden.db import make_engine, make_session_factory
 from warden.identity.jwt import KeyPair, load_keys
 from warden.models import Task
 from warden.plan.planner import Planner, ProviderPlanner
-from warden.policy.engine import Policy, load_policy, never_readable
+from warden.policy.engine import DEFAULT_POLICY_FILE, Policy, load_policy, never_readable
 from warden.providers.base import ModelProvider
 from warden.providers.factory import ProviderConfigError, build_provider_factory
 from warden.sandbox.docker import (
@@ -93,7 +93,7 @@ _JANITOR_TRANSIENT_ERRORS = (*_TRANSIENT_DB_ERRORS, DockerException)
 # event loop, and these never change while the process runs.
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 WORKSPACE = REPO_ROOT / "examples" / "target-repo"
-POLICY_FILE = REPO_ROOT / "policies" / "default.yaml"
+POLICY_FILE = DEFAULT_POLICY_FILE
 DEMO_SCRIPT = REPO_ROOT / "examples" / "demo-script.yaml"
 
 

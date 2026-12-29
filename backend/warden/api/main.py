@@ -9,6 +9,7 @@ from warden.api.app import create_app
 from warden.config import get_settings
 from warden.db import make_engine, make_session_factory
 from warden.identity import load_keys
+from warden.policy.engine import DEFAULT_POLICY_FILE, load_policy
 from warden.telemetry import configure_logging
 
 # At import, and before anything that can fail or log: uvicorn installed its own plain-text
@@ -23,4 +24,6 @@ app = create_app(
     session_factory=make_session_factory(make_engine(_settings.database_url)),
     keys=load_keys(_settings),
     daily_spend_cap_usd=_settings.warden_daily_spend_cap_usd,
+    # Loaded once, like the worker does: a policy edit takes effect on restart, in both.
+    policy=load_policy(DEFAULT_POLICY_FILE),
 )
