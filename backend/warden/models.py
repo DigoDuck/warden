@@ -20,6 +20,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -395,10 +396,9 @@ class Evidence(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-# Who produced a verdict. Only `independent` exists today (ADR-010). `coder_self`, the
-# experiment of letting the coder grade itself (briefing §13), joins this list with the
-# migration that first writes it, the same pattern as EVIDENCE_KINDS.
-VERDICT_VERIFIERS = ("independent",)
+# Who produced a verdict. Only `independent` decides anything (ADR-010). `coder_self` is the coder
+# grading its own change, written by an experiment and read by nothing else (ADR-042).
+VERDICT_VERIFIERS = ("independent", "coder_self")
 
 
 class Verdict(Base):
@@ -436,3 +436,63 @@ class Verdict(Base):
         ForeignKey("model_calls.id", ondelete="SET NULL"), default=None
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EvalRun(Base):
+    """One strategy over one dataset (ADR-042). Runs that share an `experiment_id` were made to be
+    compared. No summary is stored: it is computed from the results, so the two cannot disagree."""
+
+    __tablename__ = "eval_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "strategy IN (" + ", ".join(f"'{s}'" for s in ROUTING_STRATEGIES) + ")",
+            name="ck_eval_runs_strategy",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    experiment_id: Mapped[str] = mapped_column(String(64), index=True)
+    dataset: Mapped[str] = mapped_column(String(64))
+    strategy: Mapped[str] = mapped_column(String(64))
+    # `fake` is a rehearsal: its numbers are scripted and must never be shown as measured.
+    provider: Mapped[str] = mapped_column(String(32))
+    strong_model: Mapped[str] = mapped_column(String(128))
+    cheap_model: Mapped[str | None] = mapped_column(String(128), default=None)
+    git_sha: Mapped[str] = mapped_column(String(40))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # NULL: it died half way, so its results are not the whole dataset.
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class EvalResult(Base):
+    """What one item gave in one run. It does not point at the task: evals run in a scratch
+    database that the next run drops."""
+
+    __tablename__ = "eval_results"
+    __table_args__ = (
+        CheckConstraint("state IN ('done', 'skipped', 'error')", name="ck_eval_results_state"),
+        UniqueConstraint("run_id", "item", name="uq_eval_results_run_item"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("eval_runs.id", ondelete="CASCADE"))
+    item: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(16))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(32), default="")
+    success: Mapped[bool] = mapped_column(Boolean, default=False)
+    hidden_passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    gating_green: Mapped[bool] = mapped_column(Boolean, default=False)
+    verdict_passed: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    self_verdict_passed: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    escalated: Mapped[bool] = mapped_column(Boolean, default=False)
+    failure_category: Mapped[str | None] = mapped_column(String(32), default=None)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0))
+    review_cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0))
+    # Not part of `cost_usd`: the experiment asked for it, the task did not.
+    self_review_cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0))
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    latency_s: Mapped[float | None] = mapped_column(Float, default=None)
+    iterations: Mapped[int] = mapped_column(Integer, default=0)
+    tool_calls: Mapped[int] = mapped_column(Integer, default=0)

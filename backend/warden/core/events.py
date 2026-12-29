@@ -343,8 +343,9 @@ async def record_verdict(
     findings: list[str],
     malformed_reason: str | None,
     model_call_id: UUID,
+    verifier: str = "independent",
 ) -> Verdict:
-    """Persist the independent reviewer's verdict (ADR-010).
+    """Persist a verdict: the independent reviewer's (ADR-010) unless told otherwise.
 
     The findings are model text written after reading evidence that came out of the agent's
     own code, so they pass through the same redaction as every other payload that reaches the
@@ -353,7 +354,7 @@ async def record_verdict(
     session.add(
         row := Verdict(
             task_id=task_id,
-            verifier="independent",
+            verifier=verifier,
             passed=passed,
             findings=_redact_value(findings),
             malformed_reason=_redact_value(malformed_reason),

@@ -213,7 +213,12 @@ class Context:
 
 
 async def _enqueue(
-    ctx: Context, *, spec: str, budget: dict[str, Any] | None
+    ctx: Context,
+    *,
+    spec: str,
+    budget: dict[str, Any] | None,
+    routing_strategy: str | None = None,
+    experiment_id: str | None = None,
 ) -> tuple[uuid.UUID, uuid.UUID]:
     async with ctx.session_factory() as session:
         user = User(
@@ -227,6 +232,8 @@ async def _enqueue(
             spec=spec,
             idempotency_key=f"eval-{uuid.uuid4()}",
             budget=budget,
+            routing_strategy=routing_strategy,
+            experiment_id=experiment_id,
         )
         await session.commit()
         return task.id, user.id

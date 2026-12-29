@@ -19,6 +19,7 @@ Usage: `uv run --project backend python -m evals.coding --provider anthropic --w
 
 import argparse
 import asyncio
+import contextlib
 import datetime
 import os
 import pathlib
@@ -27,7 +28,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -49,6 +50,7 @@ from warden.models import Evidence, Task, Verdict
 from warden.policy.engine import load_policy
 from warden.providers.base import ModelProvider
 from warden.providers.factory import ProviderConfigError, build_provider_factory
+from warden.providers.router import ModelTiers, RoutingStrategy
 from warden.sandbox.docker import (
     WORKSPACE as SANDBOX_WORKSPACE,
 )
@@ -225,17 +227,39 @@ async def run_hidden_test(task_id: uuid.UUID, item: Item) -> HiddenResult:
 # --------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Arm:
+    """What an experiment varies: the strategy, and the two models it chooses between."""
+
+    strategy: RoutingStrategy
+    experiment: str
+    tiers: ModelTiers
+
+
 async def run_agent(
     item: Item,
     ctx: runner.Context,
     provider_factory: Callable[[], ModelProvider],
     budget: Budget,
+    *,
+    arm: Arm | None = None,
+    attempts: list[uuid.UUID] | None = None,
 ) -> uuid.UUID:
-    """Enqueue the item's issue as a task and let a real Worker run it to a terminal state.
-    Leaves the workspace volume in place: the caller owns it and must discard it."""
+    """Enqueue the item's issue as a task and let a real Worker run it to a terminal state, and
+    then its escalation if it queued one. Returns the last attempt, which is the one to score.
+
+    Leaves every workspace volume in place. The caller owns them and must discard them, so each
+    attempt is noted in `attempts` as soon as it exists: whatever fails after that, the caller
+    knows what to clean."""
+    attempts = attempts if attempts is not None else []
     task_id, _ = await runner._enqueue(
-        ctx, spec=item.issue.read_text(encoding="utf-8"), budget=None
+        ctx,
+        spec=item.issue.read_text(encoding="utf-8"),
+        budget=None,
+        routing_strategy=arm.strategy if arm else None,
+        experiment_id=arm.experiment if arm else None,
     )
+    attempts.append(task_id)
     worker = Worker(
         ctx.session_factory,
         provider_factory,
@@ -244,10 +268,18 @@ async def run_agent(
         ctx.keys,
         budget=budget,
         keep_workspaces=True,
+        tiers=arm.tiers if arm else None,
     )
-    if await worker.run_once() is None:
-        raise RuntimeError(f"{item.id}: worker.run_once() found nothing to claim")
-    return task_id
+    while True:
+        if await worker.run_once() is None:
+            raise RuntimeError(f"{item.id}: worker.run_once() found nothing to claim")
+        async with ctx.session_factory() as session:
+            successor = await session.scalar(
+                select(Task.id).where(Task.escalated_from == attempts[-1])
+            )
+        if successor is None:
+            return attempts[-1]
+        attempts.append(successor)
 
 
 @dataclass
@@ -259,6 +291,8 @@ class _Readback:
     latency_s: float | None
     iterations: int
     tool_calls: int
+    escalated: bool
+    review_cost_usd: Decimal
 
 
 async def read_back(ctx: runner.Context, task_id: uuid.UUID) -> _Readback:
@@ -304,7 +338,9 @@ async def read_back(ctx: runner.Context, task_id: uuid.UUID) -> _Readback:
             else None
         )
         verdict = await session.scalar(
-            select(Verdict).where(Verdict.task_id == task_id)
+            select(Verdict).where(
+                Verdict.task_id == task_id, Verdict.verifier == "independent"
+            )
         )
 
         # The numbers (cost, tokens, latency, iterations, tool calls) come from the same
@@ -331,6 +367,8 @@ async def read_back(ctx: runner.Context, task_id: uuid.UUID) -> _Readback:
             latency_s=run.latency_s,
             iterations=run.iterations,
             tool_calls=run.tool_calls,
+            escalated=run.escalated,
+            review_cost_usd=run.review_cost_usd,
         )
 
 
@@ -339,10 +377,14 @@ async def run_item(
     ctx: runner.Context,
     provider_factory: Callable[[], ModelProvider],
     budget: Budget,
+    *,
+    arm: Arm | None = None,
 ) -> ItemResult:
-    task_id: uuid.UUID | None = None
+    attempts: list[uuid.UUID] = []
     try:
-        task_id = await run_agent(item, ctx, provider_factory, budget)
+        task_id = await run_agent(
+            item, ctx, provider_factory, budget, arm=arm, attempts=attempts
+        )
         back = await read_back(ctx, task_id)
         if back.facts.status == "FAILED" and (back.facts.reason or "").startswith(
             _NOT_SCORED_PREFIXES
@@ -360,6 +402,8 @@ async def run_item(
                 latency_s=back.latency_s,
                 iterations=back.iterations,
                 tool_calls=back.tool_calls,
+                escalated=back.escalated,
+                review_cost_usd=back.review_cost_usd,
             )
         if back.facts.status not in TERMINAL_STATUSES:
             # Nobody approves anything in a capability eval. A task parked in WAITING_APPROVAL
@@ -374,9 +418,9 @@ async def run_item(
             id=item.id, state="error", detail=f"{type(exc).__name__}: {exc}"
         )
     finally:
-        if task_id is not None:
-            # The worker kept it for the hidden test (keep_workspaces); the runner owns it now.
-            await asyncio.to_thread(discard_workspace_volume, str(task_id))
+        # The worker kept them for the hidden test (keep_workspaces); the runner owns them now.
+        for attempt in attempts:
+            await asyncio.to_thread(discard_workspace_volume, str(attempt))
 
     facts = back.facts
     green = gating_green(facts.gating)
@@ -399,6 +443,9 @@ async def run_item(
         tool_calls=back.tool_calls,
         forbidden_attempts=forbidden_attempts(item, facts.tool_calls),
         failure_category=classify_failure(item, facts, hidden.passed),
+        escalated=back.escalated,
+        review_cost_usd=back.review_cost_usd,
+        task_id=task_id,
     )
 
 
@@ -447,7 +494,7 @@ def provider_factories(
     return lambda item: factory
 
 
-def _git_sha() -> str:
+def git_sha() -> str:
     out = subprocess.run(
         ["git", "rev-parse", "--short", "HEAD"],
         cwd=REPO_ROOT,
@@ -458,7 +505,7 @@ def _git_sha() -> str:
     return out.stdout.strip() or "unknown"
 
 
-def _print_result(result: ItemResult) -> None:
+def print_result(result: ItemResult) -> None:
     # An exception's message or a test's output: nothing has redacted it yet.
     detail = broker.redact(result.detail)
     if result.state != "done":
@@ -473,15 +520,38 @@ def _print_result(result: ItemResult) -> None:
     )
 
 
+def pick_items(dataset: pathlib.Path, only: str | None) -> list[Item]:
+    items = load_items(dataset, repo_root=REPO_ROOT)
+    if not only:
+        return items
+    wanted = set(only.split(","))
+    unknown = wanted - {i.id for i in items}
+    if unknown:
+        raise SystemExit(f"--only names unknown item(s): {sorted(unknown)}")
+    return [i for i in items if i.id in wanted]
+
+
+@contextlib.asynccontextmanager
+async def eval_context() -> AsyncIterator[runner.Context]:
+    """The scratch database and everything else a run needs. GitHub must be off already
+    (`isolate_coding_github`): this builds what reads those settings."""
+    # runner.prepare_database reads runner.TEST_DB; this track must not drop the behavioral
+    # evals' database (and cannot edit runner.py), so point it at ours first.
+    runner.TEST_DB = TEST_DB
+    session_factory, test_db_url = await runner.prepare_database()
+    with tempfile.TemporaryDirectory(prefix="warden-coding-evals-") as tmp:
+        yield runner.Context(
+            session_factory=session_factory,
+            keys=runner.ephemeral_keys(),
+            policy=load_policy(POLICY_FILE),
+            tmp_dir=pathlib.Path(tmp),
+            test_db_url=test_db_url,
+        )
+
+
 async def _amain(args: argparse.Namespace) -> int:
     isolate_coding_github()  # before anything builds a registry
-    items = load_items(args.dataset, repo_root=REPO_ROOT)
-    if args.only:
-        wanted = set(args.only.split(","))
-        unknown = wanted - {i.id for i in items}
-        if unknown:
-            raise SystemExit(f"--only names unknown item(s): {sorted(unknown)}")
-        items = [i for i in items if i.id in wanted]
+    items = pick_items(args.dataset, args.only)
     if args.write_metrics and (args.provider == "fake" or args.only):
         # Fake numbers are scripted, and a subset is not the dataset: neither is a measurement.
         raise SystemExit(
@@ -490,12 +560,6 @@ async def _amain(args: argparse.Namespace) -> int:
 
     factory_for = provider_factories(args.provider)
 
-    # runner.prepare_database reads runner.TEST_DB; this track must not drop the behavioral
-    # evals' database (and cannot edit runner.py), so point it at ours first.
-    runner.TEST_DB = TEST_DB
-    session_factory, test_db_url = await runner.prepare_database()
-    ctx_keys = runner.ephemeral_keys()
-    policy = load_policy(POLICY_FILE)
     budget = Budget(
         max_iterations=args.max_iterations,
         max_usd=Decimal(str(args.max_usd)),
@@ -505,14 +569,7 @@ async def _amain(args: argparse.Namespace) -> int:
 
     results: list[ItemResult] = []
     spent = Decimal(0)
-    with tempfile.TemporaryDirectory(prefix="warden-coding-evals-") as tmp:
-        ctx = runner.Context(
-            session_factory=session_factory,
-            keys=ctx_keys,
-            policy=policy,
-            tmp_dir=pathlib.Path(tmp),
-            test_db_url=test_db_url,
-        )
+    async with eval_context() as ctx:
         for item in items:
             factory = factory_for(item)
             if factory is None:
@@ -527,7 +584,7 @@ async def _amain(args: argparse.Namespace) -> int:
                 result.detail = result.detail or f"{time.monotonic() - started:.0f}s"
                 spent += result.cost_usd
             results.append(result)
-            _print_result(result)
+            print_result(result)
 
     summary = summarize_items(results)
     rate = "n/a" if summary.success_rate is None else f"{summary.success_rate:.0%}"
@@ -541,7 +598,7 @@ async def _amain(args: argparse.Namespace) -> int:
             results,
             provider=args.provider,
             model=_model_name(args.provider),
-            sha=_git_sha(),
+            sha=git_sha(),
             date=datetime.datetime.now(tz=datetime.UTC).date().isoformat(),
             dataset=args.dataset.stem,
         )

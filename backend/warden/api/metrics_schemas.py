@@ -9,9 +9,12 @@ from decimal import Decimal
 
 from pydantic import BaseModel
 
+from warden.providers.router import RoutingStrategy
 
-class MetricsSummaryOut(BaseModel):
-    # Terminal tasks in the period; a task still running is in none of these numbers.
+
+class MetricsOut(BaseModel):
+    # Terminal tasks in the period; a task still running is in none of these numbers. The two
+    # attempts of an escalation are one task (ADR-042).
     tasks: int
     by_status: dict[str, int]
     successes: int
@@ -30,3 +33,16 @@ class MetricsSummaryOut(BaseModel):
     tool_failure_rate: float | None
     interventions_per_task: float | None
     deny_rate: float | None
+    escalation_rate: float | None
+    # What the independent reviewer cost, already inside `cost_total`.
+    review_cost_total: Decimal
+
+
+class StrategyMetricsOut(MetricsOut):
+    # None groups the tasks that asked for no strategy.
+    strategy: RoutingStrategy | None
+
+
+class MetricsSummaryOut(MetricsOut):
+    # The same figures once per strategy that has a finished task in the period.
+    by_strategy: list[StrategyMetricsOut]

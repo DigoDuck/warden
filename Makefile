@@ -1,4 +1,4 @@
-.PHONY: db-up db-down migrate revision test lint fmt sandbox-image demo-fake demo worker keys api user-token admin frontend-install frontend-dev frontend-test e2e evals-behavioral evals-coding
+.PHONY: db-up db-down migrate revision test lint fmt sandbox-image demo-fake demo worker keys api user-token admin frontend-install frontend-dev frontend-test e2e evals-behavioral evals-coding evals-experiment
 
 # --directory avoids "cd backend &&", which breaks when the Windows make picks
 # cmd.exe instead of sh. Each recipe stays a single command.
@@ -38,7 +38,7 @@ test: sandbox-image
 
 # evals/ sits outside backend/, so backend's own ruff/mypy roots never see it. Listed by
 # file: evals/datasets/ holds fixture repos (target_repo) that are data, not our code.
-EVALS_PY := evals/__init__.py evals/checks.py evals/runner.py evals/coding.py evals/coding_checks.py evals/tests
+EVALS_PY := evals/__init__.py evals/checks.py evals/runner.py evals/coding.py evals/coding_checks.py evals/experiment.py evals/tests
 
 lint:
 	$(UV) ruff check
@@ -123,6 +123,13 @@ endif
 evals-coding: sandbox-image
 	$(UV_ROOT) pytest evals/tests/test_coding_checks.py -q
 	$(UV_ROOT) python -m evals.coding --provider $(PROVIDER) $(CODING_METRICS)
+
+# The same tasks once per routing strategy, side by side (ADR-042). Spends money unless
+# PROVIDER=fake. Keeps the results in DATABASE_URL (migrate it first) and prints the tables.
+#   make evals-experiment NAME=routing-1
+#   make evals-experiment NAME=reviewers-1 ARGS="--strategies frontier_always --self-review"
+evals-experiment: sandbox-image
+	$(UV_ROOT) python -m evals.experiment "$(NAME)" --provider $(PROVIDER) $(ARGS)
 
 # Browser tests against real processes (frontend/e2e/stack.py): a fresh `warden_e2e`
 # database, the API, a worker replaying frontend/e2e/script.yaml in the sandbox, and a

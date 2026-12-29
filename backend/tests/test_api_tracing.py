@@ -1,4 +1,4 @@
-"""Spans of the API (ADR-042): what a request leaves in the trace backend, and what it never does."""
+"""Spans of the API (ADR-042): what a request leaves in the trace backend, and what it does not."""
 
 import uuid
 from collections.abc import Iterator

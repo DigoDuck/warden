@@ -20,6 +20,7 @@ from warden.api.routes_metrics import router as metrics_router
 from warden.api.routes_policies import router as policies_router
 from warden.api.routes_tasks import router as tasks_router
 from warden.api.routes_users import router as users_router
+from warden.api.tracing import RequestSpans
 from warden.identity import KeyPair
 from warden.policy.engine import Policy
 
@@ -32,6 +33,7 @@ def create_app(
     policy: Policy | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Warden API")
+    app.add_middleware(RequestSpans)
     app.state.session_factory = session_factory
     app.state.keys = keys
     # None means "no cap": tests that build the app directly. Production always passes the

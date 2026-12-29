@@ -7,4 +7,7 @@
 script:
   - tool_call: { name: read_file, args: { path: src/app.py } }
   - tool_call: { name: finish, args: { summary: "Looked at the service; nothing to change." } }
+  # Only asked with `evals.experiment --self-review` (ADR-042).
+  - text: '{"passed": true, "findings": []}'
+    stop_reason: end_turn
   - tool_call: { name: submit_verdict, args: { passed: true, findings: [] } }

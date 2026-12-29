@@ -295,6 +295,20 @@ def _finish_schema() -> dict[str, object]:
     }
 
 
+def agent_tools(registry: ToolRegistry) -> list[ToolSchema]:
+    """Everything the agent is offered. `finish` is described to the model but never dispatched to
+    the registry: section 15 puts its executor in `core`, because it ends the task instead of
+    producing a result."""
+    return [
+        *registry.schemas(),
+        ToolSchema(
+            name=FINISH_TOOL,
+            description="Finish the task and report what you found.",
+            input_schema=_finish_schema(),
+        ),
+    ]
+
+
 async def _checkpoint(session: AsyncSession, task_id: UUID, holder: str | None) -> None:
     """Commit one durable step (ADR-019).
 
@@ -409,16 +423,7 @@ async def run_task(
 
     escalation_budget = budget if route is not None and route.escalates else None
 
-    tool_schemas = list(registry.schemas())
-    # `finish` is described to the model but never dispatched to the registry: section 15
-    # puts its executor in `core`, because it ends the task instead of producing a result.
-    tool_schemas.append(
-        ToolSchema(
-            name=FINISH_TOOL,
-            description="Finish the task and report what you found.",
-            input_schema=_finish_schema(),
-        )
-    )
+    tool_schemas = agent_tools(registry)
 
     task.status = "RUNNING"
 

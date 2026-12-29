@@ -5,16 +5,23 @@ them to `warden.metrics.summary`, the same module the eval runner uses.
 """
 
 import uuid
+from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from warden.api.deps import SessionDep, require_scope
-from warden.api.metrics_schemas import MetricsSummaryOut
+from warden.api.metrics_schemas import MetricsSummaryOut, StrategyMetricsOut
 from warden.identity import Claims
-from warden.metrics.summary import read_runs, summarize
+from warden.metrics.summary import (
+    MetricsSummary,
+    read_runs,
+    summarize,
+    summarize_by_strategy,
+)
 from warden.models import Task
+from warden.providers.router import RoutingStrategy
 
 router = APIRouter(prefix="/metrics", tags=["metrics"])
 
@@ -26,6 +33,14 @@ def _user_id_of(claims: Claims) -> uuid.UUID:
         return uuid.UUID(claims.sub.split(":", 1)[1])
     except (IndexError, ValueError) as exc:
         raise HTTPException(401, "token subject is not a user id") from exc
+
+
+def _figures(s: MetricsSummary) -> dict[str, Any]:
+    """The names of the response. Only the two latencies differ: there they carry their unit."""
+    figures = asdict(s)
+    for name in ("latency_p50", "latency_p95"):
+        figures[f"{name}_s"] = figures.pop(name)
+    return figures
 
 
 @router.get("/summary", response_model=MetricsSummaryOut)
@@ -52,22 +67,12 @@ async def metrics_summary(
     if strategy is not None:
         conditions.append(Task.routing_strategy == strategy)
 
-    s = summarize(await read_runs(session, *conditions))
+    runs = await read_runs(session, *conditions)
     return MetricsSummaryOut(
-        tasks=s.tasks,
-        by_status=s.by_status,
-        successes=s.successes,
-        success_rate=s.success_rate,
-        cost_total=s.cost_total,
-        cost_per_task=s.cost_per_task,
-        cost_per_success=s.cost_per_success,
-        tokens_in_per_task=s.tokens_in_per_task,
-        tokens_out_per_task=s.tokens_out_per_task,
-        latency_p50_s=s.latency_p50,
-        latency_p95_s=s.latency_p95,
-        avg_iterations=s.avg_iterations,
-        tool_calls_per_task=s.tool_calls_per_task,
-        tool_failure_rate=s.tool_failure_rate,
-        interventions_per_task=s.interventions_per_task,
-        deny_rate=s.deny_rate,
+        **_figures(summarize(runs)),
+        by_strategy=[
+            # The CHECK on `tasks.routing_strategy` is what makes this cast true.
+            StrategyMetricsOut(strategy=cast(RoutingStrategy | None, name), **_figures(group))
+            for name, group in summarize_by_strategy(runs).items()
+        ],
     )
