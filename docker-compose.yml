@@ -125,6 +125,8 @@ services:
       # becomes an empty string and pydantic reads an empty WARDEN_PROVIDER as invalid.
       WARDEN_PROVIDER: ${WARDEN_PROVIDER:-fake}
       WARDEN_MODEL: ${WARDEN_MODEL:-claude-opus-5-5}
+      # Used only by tasks that ask for a routing strategy (ADR-041). Empty is the default one.
+      WARDEN_CHEAP_MODEL: ${WARDEN_CHEAP_MODEL:-}
       # Off when empty (ADR-011): who starts a task when the provider above is down.
       WARDEN_FALLBACK_PROVIDER: ${WARDEN_FALLBACK_PROVIDER:-}
       WARDEN_FALLBACK_MODEL: ${WARDEN_FALLBACK_MODEL:-}

@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     warden_provider: Literal["fake", "anthropic", "openai_compat"] = "fake"
     # Default model of the real provider; same value as providers/anthropic.py::DEFAULT_MODEL.
     warden_model: str = "claude-opus-5-5"
+    # The cheaper model a task's routing strategy may pick (ADR-041). Empty is the provider's own
+    # choice: claude-haiku-4-5 for anthropic, none for openai_compat. Used only by tasks that ask
+    # for a strategy; every other task runs on WARDEN_MODEL.
+    warden_cheap_model: str = ""
     # Who starts a conversation when the provider above is down (ADR-011). Empty is off, and off is
     # the default on purpose: a fallback sends the code to another company, at another price. The
     # model has no default because a model name means nothing to another provider. Ignored with

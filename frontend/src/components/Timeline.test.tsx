@@ -344,7 +344,7 @@ describe("Timeline grouping", () => {
     const view = render(<Timeline events={first} />, { wrapper: MemoryRouter });
     await userEvent.click(toggle(/^setup/i));
 
-    view.rerender(<Timeline events={[...first, event("iteration.started", { n: 2 })]} />, { wrapper: MemoryRouter });
+    view.rerender(<Timeline events={[...first, event("iteration.started", { n: 2 })]} />);
 
     expect(toggle(/iteration 2/i)).toHaveAttribute("aria-expanded", "true");
     expect(toggle(/iteration 1/i)).toHaveAttribute("aria-expanded", "false");

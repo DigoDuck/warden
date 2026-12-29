@@ -39,6 +39,11 @@ DEFAULT_MODEL = "claude-opus-5-5"
 # coder, the planner and the reviewer shallower. `high` is the documented minimum for
 # intelligence-sensitive work; routing (week 8) is where a cheaper effort per call would live.
 DEFAULT_EFFORT: Final = "high"
+# What a routing strategy uses when it does not need the default model (ADR-041).
+DEFAULT_CHEAP_MODEL: Final = "claude-haiku-4-5"
+# Models older than the parameter answer 400 to it. Without `thinking` they also run without any,
+# which is their default and is left alone.
+_WITHOUT_EFFORT: Final = frozenset({"claude-haiku-4-5"})
 # The SDK's own retries (three attempts in total) are the only retries a model call gets: the
 # control plane never retries (ADR-035). Pinned here, and passed by the factory, so that premise
 # does not rest on an SDK default a version bump could change.
@@ -199,7 +204,7 @@ class AnthropicProvider:
                 messages=to_anthropic_messages(messages),
                 tools=to_anthropic_tools(tools) if tools else omit,
                 system=system if system is not None else omit,
-                output_config={"effort": DEFAULT_EFFORT},
+                output_config=omit if requested in _WITHOUT_EFFORT else {"effort": DEFAULT_EFFORT},
             )
             response = await raw.parse()
         except AnthropicError as exc:

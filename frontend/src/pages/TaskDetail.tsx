@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { ApiError, apiFetch } from "../api/client";
 import type { TaskOut } from "../api/types";
 import { CostPanel } from "../components/CostPanel";
@@ -105,6 +105,27 @@ function TimelinePanel({
   );
 }
 
+const STRATEGY_LABELS: Record<NonNullable<TaskOut["routing_strategy"]>, string> = {
+  frontier_always: "Always the strongest",
+  capability_based: "By task",
+  cheap_first_escalate: "Cheap first, then escalate",
+};
+
+/** Rows only for what was asked: most tasks name no strategy. */
+function routingItems(task: TaskOut) {
+  const attempt = (id: string) => (
+    <Link className="wrap-anywhere" to={`/tasks/${encodeURIComponent(id)}`}>
+      {id}
+    </Link>
+  );
+  return [
+    task.routing_strategy && { label: "Strategy", value: STRATEGY_LABELS[task.routing_strategy] },
+    task.experiment_id && { label: "Experiment", value: task.experiment_id, mono: true },
+    task.escalated_from && { label: "Escalated from", value: attempt(task.escalated_from), mono: true },
+    task.escalated_to && { label: "Escalated to", value: attempt(task.escalated_to), mono: true },
+  ].filter((item) => !!item);
+}
+
 function Metadata({ task }: { task: TaskOut }) {
   return (
     <aside aria-label="Task details" className="xl:col-start-2 xl:row-start-1">
@@ -120,6 +141,7 @@ function Metadata({ task }: { task: TaskOut }) {
             { label: "Duration", value: formatDuration(task.started_at, task.finished_at) },
             { label: "Cost", value: formatUsd(task.cost_usd) },
             { label: "Iterations", value: formatNumber(task.iterations) },
+            ...routingItems(task),
             {
               label: "Trace",
               // No link when the task was not traced: a link to a trace that does not exist is a

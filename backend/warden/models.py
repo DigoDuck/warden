@@ -88,9 +88,20 @@ class User(Base):
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
 
+# `providers/router.py` says what each one does. NULL is a task that asked for none.
+ROUTING_STRATEGIES = ("frontier_always", "capability_based", "cheap_first_escalate")
+
+
 class Task(Base):
     __tablename__ = "tasks"
     __table_args__ = (
+        CheckConstraint(
+            "routing_strategy IN (" + ", ".join(f"'{s}'" for s in ROUTING_STRATEGIES) + ")",
+            name="ck_tasks_routing_strategy",
+        ),
+        # One second attempt per task, whatever the code does: a resumed run that got here twice
+        # would otherwise pay for the strong model twice.
+        UniqueConstraint("escalated_from", name="uq_tasks_escalated_from"),
         CheckConstraint(
             "status IN (" + ", ".join(f"'{s}'" for s in TASK_STATUSES) + ")",
             name="ck_tasks_status",
@@ -118,6 +129,10 @@ class Task(Base):
     status: Mapped[str] = mapped_column(String(32), default="QUEUED")
     experiment_id: Mapped[str | None] = mapped_column(String(64), default=None)
     routing_strategy: Mapped[str | None] = mapped_column(String(64), default=None)
+    # The task whose cheaper attempt failed verification and queued this one (ADR-041).
+    escalated_from: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tasks.id", ondelete="SET NULL", name="fk_tasks_escalated_from"), default=None
+    )
     budget: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     spent: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     state: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)

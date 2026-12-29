@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,6 +42,7 @@ from warden.providers.base import (
     ToolSchema,
     UserMessage,
 )
+from warden.providers.router import Route
 from warden.tools import gateway
 from warden.tools.registry import ToolError, ToolRegistry
 from warden.tools.workspace import normalize_path
@@ -351,6 +352,7 @@ async def run_task(
     reviewer: Reviewer | None = None,
     publisher: ToolRegistry | None = None,
     planner: Planner | None = None,
+    route: Route | None = None,
 ) -> RunResult:
     """Run (or resume) a task until it ends.
 
@@ -366,6 +368,10 @@ async def run_task(
     `publisher` (ADR-028) is the control plane's own registry, holding the one tool the model
     never sees: `github.open_pr`. After an approving verdict the loop proposes a pull request
     with it. It needs a verifier, because what gets published is the diff that was verified.
+
+    `route` is the model choice already made for this task (ADR-041): recorded here with its
+    reason, and asked, when verification fails, whether the strong model gets a turn. The
+    provider already carries the chosen model.
     """
     if verifier is not None and reviewer is None:
         raise ValueError(
@@ -401,6 +407,8 @@ async def run_task(
         else None
     )
 
+    escalation_budget = budget if route is not None and route.escalates else None
+
     tool_schemas = list(registry.schemas())
     # `finish` is described to the model but never dispatched to the registry: section 15
     # puts its executor in `core`, because it ends the task instead of producing a result.
@@ -429,7 +437,11 @@ async def run_task(
             session,
             task.id,
             events.TASK_CREATED,
-            {"spec": task.spec, "policy_hash": policy.policy_hash[:12]},
+            {
+                "spec": task.spec,
+                "policy_hash": policy.policy_hash[:12],
+                **({"route": route.model_dump()} if route is not None else {}),
+            },
         )
         # Checkpoint (a). Also the point where the row lock this UPDATE just took gets
         # released: without it held open for the rest of the run, `_beat`'s heartbeat on a
@@ -476,6 +488,7 @@ async def run_task(
                 )
                 if publication is not None
                 else None,
+                escalation_budget=escalation_budget,
             )
 
         if resume is not None and resume.is_mid_iteration:
@@ -647,6 +660,7 @@ async def run_task(
                         verifier=verifier,
                         reviewer=reviewer,
                         publication=publication,
+                        escalation_budget=escalation_budget,
                     )
 
                 finish_call = next(
@@ -675,6 +689,7 @@ async def run_task(
                         verifier=verifier,
                         reviewer=reviewer,
                         publication=publication,
+                        escalation_budget=escalation_budget,
                     )
 
                 # Checkpoint (b): every tool.requested for this turn, committed together with
@@ -1258,6 +1273,47 @@ async def _recorded_evidence(session: AsyncSession, task_id: UUID) -> dict[str, 
     return {row.kind: dict(row.payload) for row in rows}
 
 
+async def _escalate(
+    session: AsyncSession, task: Task, budget: Budget, spent: Decimal
+) -> str | None:
+    """Queue the strong model's attempt at a task whose cheaper attempt failed verification, and
+    return its id. None when the money is gone.
+
+    A new task and not a second round of this one: it starts from a clean workspace, and the
+    event log, the evidence and the verdict of each attempt stay their own, which is what replay
+    and their unique constraints already assume. Nothing is committed here. It rides in the
+    commit that ends this task (`_finish`), so a worker that dies or loses the lease in between
+    leaves neither an orphan attempt nor a finished task that forgot to queue it.
+
+    Only the money is carried over: both attempts together stay under the ceiling one task has.
+    Iterations and the deadline describe how a single attempt runs, so they start over.
+    """
+    left = budget.max_usd - spent
+    if left <= 0:
+        return None
+    attempt = await queue.enqueue(
+        session,
+        user_id=task.user_id,
+        spec=task.spec,
+        idempotency_key=str(uuid4()),
+        target_repo=task.target_repo,
+        budget={**task.budget, "max_usd": str(left)},
+        routing_strategy=task.routing_strategy,
+        experiment_id=task.experiment_id,
+        escalated_from=task.id,
+    )
+    await audit.append(
+        session,
+        actor_type="system",
+        actor_id="loop",
+        action="task.escalated",
+        target_type="task",
+        target_id=str(task.id),
+        details={"to": str(attempt.id), "budget_usd": str(left)},
+    )
+    return str(attempt.id)
+
+
 async def _verify_and_finish(
     session: AsyncSession,
     task: Task,
@@ -1272,6 +1328,7 @@ async def _verify_and_finish(
     verdict_recorded: bool = False,
     already_started: bool = False,
     publication: _Publication | None = None,
+    escalation_budget: Budget | None = None,
 ) -> RunResult:
     """RUNNING -> VERIFYING -> SUCCEEDED | FAILED (briefing §16, ADR-026, ADR-010).
 
@@ -1401,6 +1458,15 @@ async def _verify_and_finish(
     assert verdict is not None
     evidence = await _recorded_evidence(session, task.id)
     resolution = decide(verdict.passed, verdict.malformed_reason, evidence)
+    escalated_to: str | None = None
+    # Here and nowhere else: a provider that is down, a cancellation or a rejected pull request
+    # say nothing about whether the cheaper model could do the work.
+    if resolution.status != "SUCCEEDED" and escalation_budget is not None:
+        escalated_to = await _escalate(session, task, escalation_budget, spent)
+        if escalated_to is None:
+            resolution = replace(
+                resolution, reason=f"{resolution.reason}; not escalated: the budget is spent"
+            )
     if resolution.status == "SUCCEEDED" and publication is not None:
         assert verifier is not None  # run_task refuses a publisher without one
         with telemetry.span("publish"):
@@ -1425,6 +1491,7 @@ async def _verify_and_finish(
         holder,
         summary=summary,
         reason=resolution.reason,
+        escalated_to=escalated_to,
     )
 
 
@@ -1721,6 +1788,7 @@ async def _finish(
     *,
     summary: str | None = None,
     reason: str | None = None,
+    escalated_to: str | None = None,
 ) -> RunResult:
     task.status = status
     task.spent = {"usd": str(spent)}
@@ -1734,7 +1802,13 @@ async def _finish(
         session,
         task.id,
         events.TASK_FINISHED,
-        {"status": status, "iterations": iterations, "cost_usd": str(spent), "reason": reason},
+        {
+            "status": status,
+            "iterations": iterations,
+            "cost_usd": str(spent),
+            "reason": reason,
+            **({"escalated_to": escalated_to} if escalated_to is not None else {}),
+        },
     )
     await audit.append(
         session,

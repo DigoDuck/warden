@@ -1,5 +1,6 @@
 import { CheckCircle, TriangleAlert, XCircle } from "lucide-react";
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { formatNumber, formatSeconds, formatUsd } from "../../lib/format";
 import { Badge } from "../Badge";
 import { CheckStatusBadge } from "../CheckStatusBadge";
@@ -169,13 +170,27 @@ function ToolExecuted({ p }: { p: Payload }) {
   );
 }
 
+/** The control plane's own choice, made by rules, so it carries no model provenance badge. */
+function RouteChosen({ route }: { route: Payload }) {
+  return (
+    <Line>
+      <Muted>Routed to</Muted>
+      <Mono>{text(route.model) || "the default model"}</Mono>
+      <Muted>{text(route.reason)}</Muted>
+    </Line>
+  );
+}
+
 const RENDERERS: Record<string, (p: Payload) => ReactNode> = {
   "task.created": (p) => (
-    <Line>
-      <strong>Task created</strong>
-      <Muted>policy</Muted>
-      <Mono>{text(p.policy_hash)}</Mono>
-    </Line>
+    <>
+      <Line>
+        <strong>Task created</strong>
+        <Muted>policy</Muted>
+        <Mono>{text(p.policy_hash)}</Mono>
+      </Line>
+      {Boolean(p.route) && <RouteChosen route={record(p.route)} />}
+    </>
   ),
   "plan.recorded": (p) => <PlanRecorded p={p} />,
   "iteration.started": (p) => <strong>Iteration {text(p.n)} started</strong>,
@@ -324,6 +339,11 @@ const RENDERERS: Record<string, (p: Payload) => ReactNode> = {
         </Muted>
       </Line>
       {Boolean(p.reason) && <p className="wrap-anywhere">{text(p.reason)}</p>}
+      {Boolean(p.escalated_to) && (
+        <p>
+          <Link to={`/tasks/${encodeURIComponent(text(p.escalated_to))}`}>Escalated to a stronger model</Link>
+        </p>
+      )}
     </>
   ),
 };
