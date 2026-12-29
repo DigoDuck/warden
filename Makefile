@@ -1,4 +1,4 @@
-.PHONY: db-up db-down migrate revision test lint fmt sandbox-image demo-fake demo worker keys api user-token frontend-install frontend-dev frontend-test evals-behavioral evals-coding
+.PHONY: db-up db-down migrate revision test lint fmt sandbox-image demo-fake demo worker keys api user-token admin frontend-install frontend-dev frontend-test evals-behavioral evals-coding
 
 # --directory avoids "cd backend &&", which breaks when the Windows make picks
 # cmd.exe instead of sh. Each recipe stays a single command.
@@ -83,6 +83,11 @@ api:
 # that line along with the token.
 user-token:
 	@$(UV) python -m warden.api.user_token --email "$(email)" --scopes $(scopes) $(if $(role),--role $(role))
+
+# Creates the first admin (ADR-039). Prompts for the password: it is never an argument.
+# In Compose: docker compose exec api python -m warden.api.create_admin --email you@example.com
+admin:
+	@$(UV) python -m warden.api.create_admin --email "$(email)"
 
 # `npm ci` matches CI/package-lock.json exactly, unlike `npm install`.
 frontend-install:

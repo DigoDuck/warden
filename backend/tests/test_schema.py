@@ -27,7 +27,7 @@ async def _a_user(session: AsyncSession) -> User:
     user = User(
         email=f"{uuid.uuid4()}@warden.test",
         password_hash="not-a-real-hash",
-        role="submitter",
+        role="user",
     )
     session.add(user)
     await session.flush()

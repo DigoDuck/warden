@@ -26,13 +26,17 @@ Só precisa de Docker (Compose v2). Sem `uv`, sem Node, sem chave: o worker usa 
 
 ```bash
 docker compose up -d --build   # db, migrações, chave JWT, api, worker e UI
-docker compose exec api python -m warden.api.user_token   --email voce@exemplo.com --scopes tasks:write tasks:read audit:read --role worker
+docker compose exec api python -m warden.api.user_token   --email voce@exemplo.com --scopes tasks:write tasks:read audit:read policies:read --role worker
 ```
 
 1. Abra <http://localhost:5180>, vá em **Configurações** e cole o token impresso acima.
 2. Em **Nova tarefa**, envie qualquer texto. O detalhe mostra os eventos chegando ao vivo e a
    tarefa termina **Concluída** (a verificação roda lint, tipos e testes no sandbox, leva ~1 min).
 3. `docker compose down -v` apaga tudo, inclusive o banco e a chave.
+
+Login por senha (ADR-039): `docker compose exec api python -m warden.api.create_admin --email voce@exemplo.com`
+cria o primeiro admin e pede a senha. `POST /auth/login` devolve o token; a tela de login chega
+na trilha 1.3, e até lá a UI usa o token colado como acima.
 
 Portas no host (todas configuráveis, ver `.env.example`): UI `WARDEN_WEB_PORT` (5180), API
 `WARDEN_API_PORT` (8010), Postgres `WARDEN_DB_PORT` (5434). A chave JWT é gerada num volume

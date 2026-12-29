@@ -17,6 +17,7 @@ from warden.identity.jwt import (
     load_keys,
     revoke,
     revoke_all_for_task,
+    revoke_all_for_user,
     verify,
 )
 
@@ -32,5 +33,6 @@ __all__ = [
     "load_keys",
     "revoke",
     "revoke_all_for_task",
+    "revoke_all_for_user",
     "verify",
 ]

@@ -69,7 +69,7 @@ def workspace(tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 async def _a_task(session: AsyncSession, spec: str = "summarise the repo") -> Task:
-    user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="submitter")
+    user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="user")
     session.add(user)
     await session.flush()
     task = Task(idempotency_key=str(uuid.uuid4()), user_id=user.id, spec=spec)

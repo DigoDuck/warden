@@ -36,7 +36,7 @@ async def _clean(session: AsyncSession) -> Any:
 async def _spend(
     session: AsyncSession, usd: Decimal, *, purpose: str = "agent", hours_ago: int = 0
 ) -> None:
-    user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="submitter")
+    user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="user")
     session.add(user)
     await session.flush()
     # SUCCEEDED, so the row that carries the spend is never itself claimable.
@@ -67,7 +67,7 @@ async def _spend(
 
 
 async def _queued(session: AsyncSession) -> Task:
-    user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="submitter")
+    user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="user")
     session.add(user)
     await session.flush()
     task = await queue.enqueue(

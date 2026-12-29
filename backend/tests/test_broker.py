@@ -46,7 +46,7 @@ _UNCONFIGURED = _settings_with("")
 
 
 async def _user(session: AsyncSession) -> User:
-    row = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="submitter")
+    row = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="user")
     session.add(row)
     await session.flush()
     return row

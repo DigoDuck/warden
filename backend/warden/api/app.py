@@ -15,9 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from warden.api.routes_approvals import router as approvals_router
 from warden.api.routes_audit import router as audit_router
+from warden.api.routes_auth import router as auth_router
 from warden.api.routes_metrics import router as metrics_router
+from warden.api.routes_policies import router as policies_router
 from warden.api.routes_tasks import router as tasks_router
+from warden.api.routes_users import router as users_router
 from warden.identity import KeyPair
+from warden.policy.engine import Policy
 
 
 def create_app(
@@ -25,6 +29,7 @@ def create_app(
     session_factory: async_sessionmaker[AsyncSession],
     keys: KeyPair,
     daily_spend_cap_usd: Decimal | None = None,
+    policy: Policy | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Warden API")
     app.state.session_factory = session_factory
@@ -32,6 +37,8 @@ def create_app(
     # None means "no cap": tests that build the app directly. Production always passes the
     # Settings value (api/main.py), which cannot be None.
     app.state.daily_spend_cap_usd = daily_spend_cap_usd
+    # None: the /policies routes answer 503. Production always loads the file (api/main.py).
+    app.state.policy = policy
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -46,6 +53,9 @@ def create_app(
     app.include_router(audit_router)
     app.include_router(approvals_router)
     app.include_router(metrics_router)
+    app.include_router(policies_router)
+    app.include_router(auth_router)
+    app.include_router(users_router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

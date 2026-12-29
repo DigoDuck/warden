@@ -419,3 +419,10 @@ async def revoke_all_for_task(session: AsyncSession, task_id: uuid.UUID) -> int:
     (briefing §25: "revoga todos os jti da tarefa"). Returns how many rows changed.
     """
     return await _revoke_where(session, IssuedToken.task_id == task_id)
+
+
+async def revoke_all_for_user(session: AsyncSession, user_id: uuid.UUID) -> int:
+    """Revoke every still-live token of one user: on a role change, a disable or a password
+    reset, so nothing issued before the change outlives it. Returns how many rows changed.
+    """
+    return await _revoke_where(session, IssuedToken.subject == f"user:{user_id}")

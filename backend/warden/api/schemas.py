@@ -5,9 +5,9 @@ the trust boundary the briefing calls out for `api` (§10, "validação de entra
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 class BudgetIn(BaseModel):
@@ -165,3 +165,59 @@ class AuditVerifyOut(BaseModel):
     rows_checked: int
     broken_row_id: int | None
     reason: str | None
+
+
+class AuditEntryOut(BaseModel):
+    """One audit row, hashes included: a reader can see the chain link by link."""
+
+    id: int
+    ts: datetime
+    actor_type: str
+    actor_id: str
+    action: str
+    target_type: str | None
+    target_id: str | None
+    details: dict[str, Any]
+    prev_hash: str
+    hash: str
+
+
+class AuditListOut(BaseModel):
+    entries: list[AuditEntryOut]
+    # Pass back as `before_id` for the next (older) page. None on the last page.
+    next_before_id: int | None
+
+
+class PolicyRuleOut(BaseModel):
+    id: str
+    effect: str
+    reason: str
+    when: dict[str, Any]
+    scopes: list[str]
+
+
+class PolicyOut(BaseModel):
+    default: str
+    # The same hash every `policy.decided` event carries, so a reader can tell whether a past
+    # decision was made under the policy shown here.
+    policy_hash: str
+    rules: list[PolicyRuleOut]
+    # What a rule's `when` may name, besides any `args.<name>`.
+    known_fields: list[str]
+
+
+class PolicySimulateIn(BaseModel):
+    """A hypothetical call to judge. Bounded because `args.*` values are matched against the
+    policy author's regexes: an unbounded string is the input half of a ReDoS."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tool: str = Field(min_length=1, max_length=128)
+    # Taken as written: workspace-relative with `/` separators, the form the gateway hands
+    # the engine after its own normalisation. This endpoint does not normalise.
+    path: str | None = Field(default=None, max_length=4096)
+    args: dict[
+        Annotated[str, StringConstraints(max_length=128)],
+        Annotated[str, StringConstraints(max_length=4096)],
+    ] = Field(default_factory=dict, max_length=32)
+    user_role: str = Field(min_length=1, max_length=64)
