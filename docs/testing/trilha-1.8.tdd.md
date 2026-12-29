@@ -30,8 +30,8 @@ As duas mutações foram desfeitas antes do commit.
 Esta é a primeira branch em que os PRs da Fase 1 rodam juntos. O `typecheck` falhou: o #66 usa
 `ProvenanceBadge kind="gerado" | "verificado"` e o #67 renomeou os valores para `"generated" |
 "verified"`. Dez testes de `Approvals` falharam pelo mesmo motivo. Corrigido no commit
-`Use the renamed provenance kinds in the approval card`, que precisa entrar junto com o segundo
-dos dois PRs a ser mergeado.
+`Use the renamed provenance kinds in the approval card`, que depois foi levado para o #67, junto
+com um merge do #66: por isso o #66 entra antes do #67.
 
 ## O que os testes garantem
 
