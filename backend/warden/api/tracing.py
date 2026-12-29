@@ -24,11 +24,11 @@ class RequestSpans:
             await self._app(scope, receive, send)
             return
 
-        with telemetry.span("http.request", {"http.request.method": scope["method"]}) as span:
+        with telemetry.span("http.request", {"warden.http_method": scope["method"]}) as span:
 
             async def note_status(message: Message) -> None:
                 if message["type"] == "http.response.start":
-                    span.set({"http.response.status_code": message["status"]})
+                    span.set({"warden.http_status": message["status"]})
                 await send(message)
 
             try:
@@ -36,4 +36,4 @@ class RequestSpans:
             finally:
                 # The template the router matched (`/tasks/{task_id}`), never the address: that
                 # one carries ids and a query string somebody typed. Absent when nothing matched.
-                span.set({"http.route": getattr(scope.get("route"), "path", None)})
+                span.set({"warden.http_route": getattr(scope.get("route"), "path", None)})

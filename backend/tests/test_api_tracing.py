@@ -51,13 +51,13 @@ async def test_a_request_that_changes_something_is_one_span_named_by_its_route(
     created, cancelled = exporter.get_finished_spans()
     assert created.name == cancelled.name == "http.request"
     assert _attributes(created) == {
-        "http.request.method": "POST",
-        "http.route": "/tasks",
-        "http.response.status_code": 201,
+        "warden.http_method": "POST",
+        "warden.http_route": "/tasks",
+        "warden.http_status": 201,
     }
     # The template, never the address: no id, no query string, no body.
-    assert _attributes(cancelled)["http.route"] == "/tasks/{task_id}/cancel"
-    assert _attributes(cancelled)["http.response.status_code"] == 404
+    assert _attributes(cancelled)["warden.http_route"] == "/tasks/{task_id}/cancel"
+    assert _attributes(cancelled)["warden.http_status"] == 404
     assert "s3cret" not in str([_attributes(s) for s in (created, cancelled)])
 
 
@@ -77,7 +77,7 @@ async def test_an_unknown_address_is_not_copied_to_the_span(
 ) -> None:
     await client.post("/no/such/s3cret")
     (span,) = exporter.get_finished_spans()
-    assert _attributes(span) == {"http.request.method": "POST", "http.response.status_code": 404}
+    assert _attributes(span) == {"warden.http_method": "POST", "warden.http_status": 404}
 
 
 async def test_a_crash_is_an_error_span_with_the_class_and_not_the_message(

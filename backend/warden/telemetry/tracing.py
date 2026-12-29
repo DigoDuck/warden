@@ -74,9 +74,9 @@ ALLOWED_ATTRIBUTES: frozenset[str] = frozenset(
         "warden.passed",
         "warden.iterations",
         # http.request (the route's template, never the address or a header)
-        "http.request.method",
-        "http.route",
-        "http.response.status_code",
+        "warden.http_method",
+        "warden.http_route",
+        "warden.http_status",
         # set by `span()` itself when the block raises: the exception's class, never its message
         "error.type",
     }

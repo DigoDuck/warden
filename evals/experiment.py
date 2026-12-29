@@ -28,6 +28,7 @@ from typing import cast, get_args
 
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from warden.config import get_settings
 from warden.core import events
@@ -245,7 +246,12 @@ async def run(
         }
         run_ids = {strategy: r.id for strategy, r in runs.items()}
         session.add_all(runs.values())
-        await session.commit()
+        try:
+            await session.commit()
+        except ProgrammingError as exc:
+            raise SystemExit(
+                "DATABASE_URL has no tables for the results: run `make migrate` first"
+            ) from exc
 
     scored: dict[str, list[ItemResult]] = {s: [] for s in experiment.strategies}
     spent = Decimal(0)
