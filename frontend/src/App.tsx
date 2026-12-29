@@ -10,7 +10,6 @@ import { Login } from "./pages/Login";
 import { Metrics } from "./pages/Metrics";
 import { NotFound } from "./pages/NotFound";
 import { Policies } from "./pages/Policies";
-import { Settings } from "./pages/Settings";
 import { SubmitTask } from "./pages/SubmitTask";
 import { TaskDetail } from "./pages/TaskDetail";
 import { Tasks } from "./pages/Tasks";
@@ -34,7 +33,6 @@ export function App() {
                 <Route path="/policies" element={<Policies />} />
                 <Route path="/audit" element={<Audit />} />
                 <Route path="/metrics" element={<Metrics />} />
-                <Route path="/settings" element={<Settings />} />
                 <Route path="*" element={<NotFound />} />
               </Route>
             </Route>
