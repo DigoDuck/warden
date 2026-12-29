@@ -1,7 +1,7 @@
 import { BadgeCheck, Sparkles, type LucideIcon } from "lucide-react";
 import { Badge, type BadgeTone } from "./Badge";
 
-export type Provenance = "gerado" | "verificado";
+export type Provenance = "generated" | "verified";
 
 interface ProvenanceEntry {
   tone: BadgeTone;
@@ -12,11 +12,10 @@ interface ProvenanceEntry {
 // ADR-010: the badge answers "who produced this",
 // never "is the news good". Model output (the coder's summary, the reviewer's verdict) is
 // generated; only what the control plane computed deterministically (evidence) is verified.
-// A failing check is still verified; an approving verdict is still generated. The `kind` values
-// stay Portuguese until the screens that pass them are translated.
+// A failing check is still verified; an approving verdict is still generated.
 const PROVENANCE: Record<Provenance, ProvenanceEntry> = {
-  gerado: { tone: "muted", icon: Sparkles, label: "Generated" },
-  verificado: { tone: "ok", icon: BadgeCheck, label: "Verified" },
+  generated: { tone: "muted", icon: Sparkles, label: "Generated" },
+  verified: { tone: "ok", icon: BadgeCheck, label: "Verified" },
 };
 
 /** Marks where a piece of content came from. `detail` narrows the source in the same label,

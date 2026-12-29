@@ -7,7 +7,7 @@ function task(overrides: Partial<TaskOut> = {}): TaskOut {
   return {
     id: "11111111-1111-1111-1111-111111111111",
     status: "SUCCEEDED",
-    spec: "faz algo",
+    spec: "does something",
     target_repo: null,
     created_at: "2026-01-01T00:00:00Z",
     started_at: null,
@@ -29,20 +29,20 @@ const VERDICT = {
 };
 
 describe("DecisionPanel", () => {
-  it("shows the coder's summary under a Gerado badge, apart from the verdict", () => {
-    render(<DecisionPanel task={task({ summary: "corrigi o bug, tudo perfeito" })} />);
+  it("shows the coder's summary under a Generated badge, apart from the verdict", () => {
+    render(<DecisionPanel task={task({ summary: "fixed the bug, all perfect" })} />);
 
-    const summary = screen.getByRole("region", { name: /relato do agente/i });
-    expect(within(summary).getByText("corrigi o bug, tudo perfeito")).toBeInTheDocument();
+    const summary = screen.getByRole("region", { name: /agent summary/i });
+    expect(within(summary).getByText("fixed the bug, all perfect")).toBeInTheDocument();
     expect(within(summary).getByText("Generated")).toBeInTheDocument();
   });
 
-  it("labels the verdict Gerado too: a reviewer is a model, not a check", () => {
+  it("labels the verdict Generated too: a reviewer is a model, not a check", () => {
     render(<DecisionPanel task={task({ verdict: VERDICT })} />);
 
-    const verdict = screen.getByRole("region", { name: /veredito do revisor/i });
-    expect(within(verdict).getByText("Generated · revisor independente")).toBeInTheDocument();
-    expect(within(verdict).getByText("Aprovado")).toBeInTheDocument();
+    const verdict = screen.getByRole("region", { name: /reviewer verdict/i });
+    expect(within(verdict).getByText("Generated · independent reviewer")).toBeInTheDocument();
+    expect(within(verdict).getByText("Approved")).toBeInTheDocument();
     expect(within(verdict).queryByText("Verified")).not.toBeInTheDocument();
     // And nothing on this tab claims to be verified: that word is for evidence only.
     expect(screen.queryByText("Verified")).not.toBeInTheDocument();
@@ -53,17 +53,17 @@ describe("DecisionPanel", () => {
       <DecisionPanel
         task={task({
           status: "FAILED",
-          verdict: { ...VERDICT, passed: false, findings: ["None ainda quebra average()", "falta teste"] },
+          verdict: { ...VERDICT, passed: false, findings: ["None still breaks average()", "a test is missing"] },
         })}
       />,
     );
 
-    const verdict = screen.getByRole("region", { name: /veredito do revisor/i });
-    expect(within(verdict).getByText("Reprovado")).toBeInTheDocument();
+    const verdict = screen.getByRole("region", { name: /reviewer verdict/i });
+    expect(within(verdict).getByText("Rejected")).toBeInTheDocument();
     const items = within(verdict).getAllByRole("listitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "None ainda quebra average()",
-      "falta teste",
+      "None still breaks average()",
+      "a test is missing",
     ]);
   });
 
@@ -82,35 +82,35 @@ describe("DecisionPanel", () => {
     );
 
     expect(screen.getByRole("alert")).toHaveTextContent(
-      /veredito malformado.*the reviewer did not call submit_verdict/i,
+      /malformed verdict.*the reviewer did not call submit_verdict/i,
     );
-    expect(screen.queryByText("Aprovado")).not.toBeInTheDocument();
+    expect(screen.queryByText("Approved")).not.toBeInTheDocument();
   });
 
   it("explains a FAILED task whose reviewer approved: the model cannot override a red check", () => {
     render(<DecisionPanel task={task({ status: "FAILED", verdict: VERDICT })} />);
 
-    expect(screen.getByText(/revisor aprovou/i)).toBeInTheDocument();
-    expect(screen.getByText(/evidência/i)).toBeInTheDocument();
+    expect(screen.getByText(/reviewer approved/i)).toBeInTheDocument();
+    expect(screen.getByText(/evidence tab/i)).toBeInTheDocument();
   });
 
   it("shows the control plane's decision as the final status", () => {
     render(<DecisionPanel task={task({ status: "FAILED", verdict: VERDICT })} />);
 
-    const decision = screen.getByRole("region", { name: /decisão do control plane/i });
+    const decision = screen.getByRole("region", { name: /control plane decision/i });
     expect(within(decision).getByText("Failed")).toBeInTheDocument();
   });
 
   it("has an empty state for a task that has not finished or been reviewed", () => {
     render(<DecisionPanel task={task({ status: "RUNNING" })} />);
 
-    expect(screen.getByText(/ainda sem relato/i)).toBeInTheDocument();
-    expect(screen.getByText(/ainda sem veredito/i)).toBeInTheDocument();
+    expect(screen.getByText(/no summary yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/no verdict yet/i)).toBeInTheDocument();
   });
 
   it("says so when a finished task never went through the independent review", () => {
     render(<DecisionPanel task={task({ status: "CANCELLED" })} />);
 
-    expect(screen.getByText(/sem revisão independente/i)).toBeInTheDocument();
+    expect(screen.getByText(/without an independent review/i)).toBeInTheDocument();
   });
 });

@@ -34,7 +34,7 @@ function Arguments({ approval }: { approval: Approval }) {
     <div className="flex flex-col gap-3">
       {!approval.is_publication && (
         <div>
-          <ProvenanceBadge kind="gerado" detail="arguments written by the agent" />
+          <ProvenanceBadge kind="generated" detail="arguments written by the agent" />
         </div>
       )}
       {pullRequest && (
@@ -69,7 +69,7 @@ function Diff({ diff }: { diff: Approval["diff"] }) {
         {diff.deletions}
       </summary>
       <div className="mt-2 flex flex-col gap-2">
-        <ProvenanceBadge kind="verificado" detail="against the workspace the task started from" />
+        <ProvenanceBadge kind="verified" detail="against the workspace the task started from" />
         <CodeBlock>{diff.patch}</CodeBlock>
         {diff.truncated && (
           <p className="text-xs text-warn">The preview is cut. The task page has the recorded diff evidence.</p>

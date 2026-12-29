@@ -139,6 +139,27 @@ class EvidenceListOut(BaseModel):
     evidence: list[EvidenceOut]
 
 
+class CostGroupOut(BaseModel):
+    """The model calls of one task that share a purpose, or a model."""
+
+    name: str
+    calls: int
+    tokens_in: int
+    tokens_out: int
+    cost_usd: Decimal
+    # Summed over the calls that recorded one; None when none did, never a made-up zero.
+    latency_ms: int | None
+
+
+class TaskCostOut(BaseModel):
+    calls: int
+    tokens_in: int
+    tokens_out: int
+    cost_usd: Decimal
+    by_purpose: list[CostGroupOut]
+    by_model: list[CostGroupOut]
+
+
 class AuditVerifyOut(BaseModel):
     ok: bool
     rows_checked: int

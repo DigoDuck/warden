@@ -1,6 +1,6 @@
 """POST /tasks, GET /tasks, GET /tasks/summary,
 GET /tasks/{id}, GET /tasks/{id}/events, GET /tasks/{id}/stream,
-GET /tasks/{id}/evidence.
+GET /tasks/{id}/evidence, GET /tasks/{id}/cost.
 
 No agent logic here (briefing §10): this module validates input, calls
 `core.queue.enqueue`, and reads rows back. It never touches a provider, a sandbox or the
@@ -21,13 +21,16 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from fastapi.responses import StreamingResponse
 from sqlalchemy import ColumnElement, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
 
 from warden import audit
 from warden.api.deps import SessionDep, require_scope
 from warden.api.schemas import (
+    CostGroupOut,
     EvidenceListOut,
     EvidenceOut,
     PlanOut,
+    TaskCostOut,
     TaskCreate,
     TaskEventOut,
     TaskEventPage,
@@ -453,6 +456,58 @@ async def get_task_evidence(
             EvidenceOut(kind=row.kind, payload=row.payload, created_at=row.created_at)
             for row in rows
         ]
+    )
+
+
+async def _cost_groups(
+    session: AsyncSession, task_id: uuid.UUID, column: InstrumentedAttribute[str]
+) -> list[CostGroupOut]:
+    rows = await session.execute(
+        select(
+            column,
+            func.count(),
+            func.sum(ModelCall.tokens_in),
+            func.sum(ModelCall.tokens_out),
+            func.sum(ModelCall.cost_usd),
+            func.sum(ModelCall.latency_ms),
+        )
+        .where(ModelCall.task_id == task_id)
+        .group_by(column)
+        .order_by(column)
+    )
+    return [
+        CostGroupOut(
+            name=name,
+            calls=calls,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=cost,
+            latency_ms=latency,
+        )
+        for name, calls, tokens_in, tokens_out, cost, latency in rows.tuples()
+    ]
+
+
+@router.get("/{task_id}/cost", response_model=TaskCostOut)
+async def get_task_cost(
+    task_id: uuid.UUID,
+    session: SessionDep,
+    claims: Annotated[Claims, Depends(require_scope("tasks:read"))],
+) -> TaskCostOut:
+    """Where a task's money went: its model calls, grouped in the database."""
+    user_id = _user_id_of(claims)
+    await _task_or_404(session, task_id, claims, user_id)
+    by_purpose = await _cost_groups(session, task_id, ModelCall.purpose)
+    by_model = await _cost_groups(session, task_id, ModelCall.model)
+    # Totals come from the purpose groups (a handful), not from a third query: a call committed
+    # between queries of a running task can then never make the totals disagree with that table.
+    return TaskCostOut(
+        calls=sum(g.calls for g in by_purpose),
+        tokens_in=sum(g.tokens_in for g in by_purpose),
+        tokens_out=sum(g.tokens_out for g in by_purpose),
+        cost_usd=sum((g.cost_usd for g in by_purpose), Decimal(0)),
+        by_purpose=by_purpose,
+        by_model=by_model,
     )
 
 

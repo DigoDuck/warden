@@ -1,10 +1,17 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { Tabs } from "./Tabs";
 
-function renderTabs(defaultTabId?: string) {
+function Url() {
+  return <output>{useLocation().search}</output>;
+}
+
+function renderTabs(defaultTabId?: string, url = "/") {
   return render(
+    <MemoryRouter initialEntries={[url]}>
+    <Url />
     <Tabs
       label="Detalhe da tarefa"
       defaultTabId={defaultTabId}
@@ -13,7 +20,8 @@ function renderTabs(defaultTabId?: string) {
         { id: "execucao", label: "Execução", panel: <p>Conteúdo da execução</p> },
         { id: "custo", label: "Custo", panel: <p>Conteúdo do custo</p> },
       ]}
-    />,
+    />
+    </MemoryRouter>,
   );
 }
 
@@ -74,6 +82,23 @@ describe("Tabs", () => {
 
     await userEvent.keyboard("{Home}");
     expect(spec).toHaveFocus();
+  });
+
+  it("opens on the tab the URL names and writes the choice back, keeping other params", async () => {
+    renderTabs("spec", "/?x=1&tab=custo");
+    expect(screen.getByRole("tab", { name: "Custo" })).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(screen.getByRole("tab", { name: "Execução" }));
+    expect(screen.getByRole("status")).toHaveTextContent("?x=1&tab=execucao");
+  });
+
+  it("falls back to the default for a tab the URL invents", () => {
+    renderTabs("execucao", "/?tab=nope");
+    expect(screen.getByRole("tab", { name: "Execução" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("makes the panel focusable", () => {
+    renderTabs();
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("tabindex", "0");
   });
 
   it("only the selected tab is in the normal Tab order (roving tabindex)", () => {
