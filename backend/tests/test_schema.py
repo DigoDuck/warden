@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from warden.models import Evidence, Task, TaskEvent, User, Verdict
+from warden.models import EvalResult, EvalRun, Evidence, Task, TaskEvent, User, Verdict
 
 EXPECTED_TABLES = {
     "users",
@@ -127,12 +127,45 @@ async def test_a_task_has_one_independent_verdict(session: AsyncSession) -> None
         await session.flush()
 
 
-async def test_verdict_verifier_check_rejects_coder_self(session: AsyncSession) -> None:
-    """`coder_self` joins the CHECK in week 8, with the migration that first writes it."""
+async def test_the_coder_may_judge_itself_beside_the_independent_reviewer(
+    session: AsyncSession,
+) -> None:
+    """Two judges of the same change, one row each (ADR-042). Nobody else is a judge."""
     task = await _a_task(session)
+    for verifier in ("independent", "coder_self"):
+        session.add(Verdict(task_id=task.id, verifier=verifier, passed=True, findings=[]))
+    await session.flush()
 
-    session.add(Verdict(task_id=task.id, verifier="coder_self", passed=True, findings=[]))
-    with pytest.raises(IntegrityError):
+    session.add(Verdict(task_id=task.id, verifier="the_intern", passed=True, findings=[]))
+    with pytest.raises(IntegrityError, match="ck_verdicts_verifier"):
+        await session.flush()
+
+
+def _eval_run(**values: str) -> EvalRun:
+    fields = {
+        "experiment_id": "e",
+        "dataset": "coding_v1",
+        "strategy": "frontier_always",
+        "provider": "fake",
+        "strong_model": "fake-model",
+        "git_sha": "abc1234",
+    }
+    return EvalRun(**{**fields, **values})
+
+
+async def test_an_eval_run_has_one_result_per_item(session: AsyncSession) -> None:
+    session.add(run := _eval_run())
+    await session.flush()
+    session.add(EvalResult(run_id=run.id, item="issue-01", state="done"))
+    await session.flush()
+    session.add(EvalResult(run_id=run.id, item="issue-01", state="error"))
+    with pytest.raises(IntegrityError, match="uq_eval_results_run_item"):
+        await session.flush()
+
+
+async def test_an_eval_run_is_of_a_known_strategy(session: AsyncSession) -> None:
+    session.add(_eval_run(strategy="cheapest_ever"))
+    with pytest.raises(IntegrityError, match="ck_eval_runs_strategy"):
         await session.flush()
 
 

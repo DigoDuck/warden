@@ -1,0 +1,470 @@
+"""The experiment runner (ADR-042): arms run item by item, results kept, a coder judging itself.
+
+The tests marked `sandbox` go through a real Worker and containers. The others drive the
+orchestration with scored results written by hand, or a finished task written by hand.
+"""
+
+import json
+import pathlib
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from decimal import Decimal
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from warden.core import events
+from warden.core.loop import SYSTEM_PROMPT, Budget
+from warden.core.worker import POLICY_FILE
+from warden.models import EvalResult, EvalRun, ModelCall, Task, User, Verdict
+from warden.policy.engine import load_policy
+from warden.providers.base import (
+    Completion,
+    Message,
+    ProviderError,
+    ToolResultsMessage,
+    ToolSchema,
+    UserMessage,
+)
+from warden.providers.fake import FakeProvider
+from warden.providers.router import ModelTiers, RoutingStrategy
+
+from evals import coding, experiment, runner
+from evals.coding_checks import Item, ItemResult, load_items, render_comparison
+
+aio = pytest.mark.asyncio(loop_scope="module")
+sandbox_test = pytest.mark.sandbox
+
+ALL: tuple[RoutingStrategy, ...] = (
+    "frontier_always",
+    "capability_based",
+    "cheap_first_escalate",
+)
+TIERS = ModelTiers("fake-model", "fake-model")
+BUDGET = Budget(max_iterations=30, max_usd=Decimal("1.00"), max_seconds=300.0)
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def ctx(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> AsyncIterator[runner.Context]:
+    patch = pytest.MonkeyPatch()
+    for key in ("GITHUB_REPO", "GITHUB_TOKEN", "GITHUB_API_URL"):
+        patch.setenv(key, "x")
+    coding.isolate_coding_github()
+    runner.TEST_DB = coding.TEST_DB
+    session_factory, url = await runner.prepare_database()
+    yield runner.Context(
+        session_factory=session_factory,
+        keys=runner.ephemeral_keys(),
+        policy=load_policy(POLICY_FILE),
+        tmp_dir=tmp_path_factory.mktemp("experiment"),
+        test_db_url=url,
+    )
+    coding.get_settings.cache_clear()
+    patch.undo()
+
+
+def _items(*ids: str) -> list[Item]:
+    items = load_items(coding.DEFAULT_DATASET, repo_root=coding.REPO_ROOT)
+    return [i for i in items if i.id in ids]
+
+
+def _spec(name: str, **values: Any) -> experiment.Experiment:
+    fields: dict[str, Any] = {
+        "name": name,
+        "dataset": "coding_v1",
+        "strategies": ALL,
+        "provider": "fake",
+        "tiers": TIERS,
+        "budget": BUDGET,
+        "total_cap": Decimal("5.00"),
+        "self_review": False,
+    }
+    return experiment.Experiment(**{**fields, **values})
+
+
+# --------------------------------------------------------------------------------------
+# The order of the runs, the cap, and what is kept
+# --------------------------------------------------------------------------------------
+
+
+@aio
+async def test_every_strategy_gets_an_item_before_the_next_item_starts(
+    ctx: runner.Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """So that a run cut short by the cap still compares the same items."""
+    ran: list[tuple[str, str]] = []
+
+    async def scored(item: Item, *_: Any, arm: coding.Arm, **__: Any) -> ItemResult:
+        ran.append((item.id, arm.strategy))
+        return ItemResult(
+            id=item.id, state="done", success=True, cost_usd=Decimal("0.50")
+        )
+
+    monkeypatch.setattr(coding, "run_item", scored)
+    name = f"order-{uuid.uuid4().hex[:8]}"
+
+    results = await experiment.run(
+        _spec(name, total_cap=Decimal("1.60")),
+        _items("issue-01", "issue-09", "issue-02"),
+        ctx,
+        ctx.session_factory,
+        lambda item: lambda: FakeProvider([]),
+    )
+
+    # 1.50 after the first item, 3.00 after the second: the third never starts, for anybody.
+    assert ran == [(i, s) for i in ("issue-01", "issue-02") for s in ALL]
+    for strategy in ALL:
+        assert [(r.id, r.state) for r in results[strategy]] == [
+            ("issue-01", "done"),
+            ("issue-02", "done"),
+            ("issue-09", "skipped"),
+        ]
+
+    async with ctx.session_factory() as s:
+        runs = list(
+            await s.scalars(select(EvalRun).where(EvalRun.experiment_id == name))
+        )
+        assert {r.strategy for r in runs} == set(ALL)
+        assert all(r.finished_at is not None for r in runs)
+        kept = await s.scalar(
+            select(func.count())
+            .select_from(EvalResult)
+            .where(EvalResult.run_id.in_([r.id for r in runs]))
+        )
+    assert kept == 9
+
+
+@aio
+async def test_a_run_that_dies_keeps_what_it_measured_and_says_it_did_not_finish(
+    ctx: runner.Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+
+    async def dies(item: Item, *_: Any, **__: Any) -> ItemResult:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise KeyboardInterrupt
+        return ItemResult(id=item.id, state="done", cost_usd=Decimal("0.25"))
+
+    monkeypatch.setattr(coding, "run_item", dies)
+    name = f"dies-{uuid.uuid4().hex[:8]}"
+    with pytest.raises(KeyboardInterrupt):
+        await experiment.run(
+            _spec(name, strategies=("frontier_always",)),
+            _items("issue-01", "issue-02"),
+            ctx,
+            ctx.session_factory,
+            lambda item: lambda: FakeProvider([]),
+        )
+
+    async with ctx.session_factory() as s:
+        (run,) = await s.scalars(select(EvalRun).where(EvalRun.experiment_id == name))
+        (kept,) = await s.scalars(select(EvalResult).where(EvalResult.run_id == run.id))
+    assert run.finished_at is None
+    assert (kept.item, kept.cost_usd) == ("issue-01", Decimal("0.250000"))
+
+
+# --------------------------------------------------------------------------------------
+# An escalation, for real
+# --------------------------------------------------------------------------------------
+
+
+@sandbox_test
+@aio
+async def test_a_rescued_item_is_one_success_scored_on_the_second_attempt(
+    ctx: runner.Context, tmp_path: pathlib.Path
+) -> None:
+    """The cheap attempt changes nothing and is rejected; the second really fixes the bug."""
+    (item,) = _items("issue-09")
+    assert item.fake_script is not None
+    fix = FakeProvider.from_yaml(item.fake_script, resume_aware=True)
+    gives_up = tmp_path / "gives-up.yaml"
+    gives_up.write_text(
+        json.dumps(
+            {
+                "script": [
+                    {"tool_call": {"name": "finish", "args": {"summary": "done"}}},
+                    {
+                        "tool_call": {
+                            "name": "submit_verdict",
+                            "args": {"passed": False, "findings": ["nothing changed"]},
+                        }
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    attempts = iter([FakeProvider.from_yaml(gives_up, resume_aware=True), fix])
+
+    result = await coding.run_item(
+        item,
+        ctx,
+        lambda: next(attempts),
+        BUDGET,
+        arm=coding.Arm("cheap_first_escalate", "rescue", TIERS),
+    )
+
+    assert result.state == "done", result.detail
+    assert (result.success, result.escalated, result.status) == (
+        True,
+        True,
+        "SUCCEEDED",
+    )
+    # finish, then read_file + apply_patch + finish: both attempts are in the numbers.
+    assert result.iterations == 4
+    async with ctx.session_factory() as s:
+        tasks = list(
+            await s.scalars(select(Task).where(Task.experiment_id == "rescue"))
+        )
+    assert len(tasks) == 2
+    for task in tasks:
+        assert not _volume_exists(task.id)
+
+
+def _volume_exists(task_id: uuid.UUID) -> bool:
+    import docker
+    import docker.errors
+    from warden.sandbox.docker import workspace_volume_name
+
+    try:
+        docker.from_env().volumes.get(workspace_volume_name(str(task_id)))
+    except docker.errors.NotFound:
+        return False
+    return True
+
+
+# --------------------------------------------------------------------------------------
+# The coder judging its own work
+# --------------------------------------------------------------------------------------
+
+
+class _Judge:
+    """Answers one call and remembers what it was asked."""
+
+    name = "anthropic"
+
+    def __init__(self, answer: str | ProviderError) -> None:
+        self._answer = answer
+        self.messages: list[Message] = []
+        self.tools: list[ToolSchema] = []
+        self.system: str | None = None
+        self.model: str | None = None
+
+    async def generate(
+        self,
+        messages: Sequence[Message],
+        *,
+        tools: Sequence[ToolSchema] | None = None,
+        system: str | None = None,
+        model: str | None = None,
+        max_tokens: int = 16000,
+    ) -> Completion:
+        self.messages, self.tools = list(messages), list(tools or ())
+        self.system, self.model = system, model
+        if isinstance(self._answer, ProviderError):
+            raise self._answer
+        return Completion(
+            provider="anthropic",
+            model="fake-model",
+            stop_reason="end_turn",
+            text=self._answer,
+            raw_content=[],
+        )
+
+
+async def _finished_task(sf: async_sessionmaker[AsyncSession]) -> uuid.UUID:
+    async with sf() as s:
+        user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="!", role="user")
+        s.add(user)
+        await s.flush()
+        task = Task(
+            idempotency_key=str(uuid.uuid4()),
+            user_id=user.id,
+            spec="Make search case-insensitive",
+            status="SUCCEEDED",
+        )
+        s.add(task)
+        await s.flush()
+        route = {
+            "strategy": "cheap_first_escalate",
+            "model": "claude-haiku-5-5",
+            "reason": "r",
+            "escalates": True,
+        }
+        last_turn = [
+            {"type": "text", "text": "Done."},
+            {"type": "tool_use", "id": "toolu_9", "name": "finish", "input": {}},
+        ]
+        for kind, payload in (
+            (events.TASK_CREATED, {"spec": task.spec, "route": route}),
+            (events.ITERATION_STARTED, {"n": 1}),
+            (
+                events.MODEL_CALLED,
+                {"raw_content": last_turn, "provider": "anthropic", "cost_usd": "0"},
+            ),
+            (events.VERIFY_STARTED, {"summary": "Done.", "iterations": 1}),
+            (events.TASK_FINISHED, {"status": "SUCCEEDED"}),
+        ):
+            await events.append_event(s, task.id, kind, payload)
+        await events.record_evidence(
+            s, task.id, "diff", {"status": "ok", "patch": "+q.lower()", "files": []}
+        )
+        await s.commit()
+        return task.id
+
+
+@aio
+async def test_the_coder_is_asked_inside_its_own_conversation_on_its_own_model(
+    ctx: runner.Context,
+) -> None:
+    task_id = await _finished_task(ctx.session_factory)
+    judge = _Judge('Here:\n```json\n{"passed": true, "findings": []}\n```')
+
+    review = await experiment.self_review(ctx.session_factory, task_id, judge)
+
+    assert review is not None and review.passed is True
+    assert judge.model == "claude-haiku-5-5"
+    # Same system prompt and same tools as the run: a change to either would invalidate the
+    # reasoning blocks in the conversation. So the verdict comes back as text.
+    assert judge.system == SYSTEM_PROMPT
+    names = [t.name for t in judge.tools]
+    assert "finish" in names and "submit_verdict" not in names
+    *_, answered, question = judge.messages
+    assert isinstance(answered, ToolResultsMessage)
+    assert [r.tool_call_id for r in answered.results] == ["toolu_9"]
+    # What the independent reviewer reads, no less.
+    assert isinstance(question, UserMessage)
+    assert "+q.lower()" in question.text and "Make search" in question.text
+
+    async with ctx.session_factory() as s:
+        (verdict,) = await s.scalars(select(Verdict).where(Verdict.task_id == task_id))
+        (call,) = await s.scalars(select(ModelCall).where(ModelCall.task_id == task_id))
+    assert (verdict.verifier, verdict.passed) == ("coder_self", True)
+    assert (call.purpose, verdict.model_call_id) == ("self_review", call.id)
+
+
+@pytest.mark.parametrize(
+    "answer", ["Looks great!", '{"passed": "yes", "findings": []}', "{not json}"]
+)
+@aio
+async def test_an_answer_that_is_not_a_verdict_is_not_an_approval(
+    ctx: runner.Context, answer: str
+) -> None:
+    task_id = await _finished_task(ctx.session_factory)
+    review = await experiment.self_review(ctx.session_factory, task_id, _Judge(answer))
+    assert review is not None and review.passed is False
+    async with ctx.session_factory() as s:
+        (verdict,) = await s.scalars(select(Verdict).where(Verdict.task_id == task_id))
+    assert verdict.malformed_reason
+
+
+@aio
+async def test_an_outage_during_the_self_review_is_no_verdict_at_all(
+    ctx: runner.Context,
+) -> None:
+    task_id = await _finished_task(ctx.session_factory)
+    down = ProviderError(provider="anthropic", model="m", error_type="E", detail="down")
+    assert (
+        await experiment.self_review(ctx.session_factory, task_id, _Judge(down)) is None
+    )
+    async with ctx.session_factory() as s:
+        assert not list(
+            await s.scalars(select(Verdict).where(Verdict.task_id == task_id))
+        )
+
+
+# --------------------------------------------------------------------------------------
+# The tables
+# --------------------------------------------------------------------------------------
+
+
+def _done(item: str, **values: Any) -> ItemResult:
+    fields: dict[str, Any] = {
+        "status": "SUCCEEDED",
+        "success": True,
+        "hidden_passed": True,
+        "gating_green": True,
+        "verdict_passed": True,
+        "cost_usd": Decimal("0.20"),
+        "review_cost_usd": Decimal("0.05"),
+        "latency_s": 10.0,
+    }
+    return ItemResult(id=item, state="done", **{**fields, **values})
+
+
+def test_only_items_every_strategy_finished_are_compared() -> None:
+    lost = {"success": False, "status": "FAILED"}
+    table = render_comparison(
+        {
+            "frontier_always": [_done("a"), _done("b"), _done("c", **lost)],
+            "cheap_first_escalate": [
+                _done("a", escalated=True),
+                _done("b", **lost),
+                ItemResult(id="c", state="error"),
+            ],
+        }
+    )
+    assert "| `frontier_always` | 2/2 | $0.2000 | $0.2000 | 10.0s | 0% | 25% |" in table
+    assert (
+        "| `cheap_first_escalate` | 1/2 | $0.2000 | $0.4000 | 10.0s | 50% | 25% |"
+        in table
+    )
+    assert "2 itens" in table and "`c`" in table
+    assert "coder_self" not in table
+
+
+def test_the_two_reviewers_are_scored_on_the_same_changes() -> None:
+    wrong = {"hidden_passed": False, "success": False}
+    table = render_comparison(
+        {
+            "frontier_always": [
+                # Wrong code: the independent reviewer saw it, the coder did not.
+                _done("a", **wrong, verdict_passed=False, self_verdict_passed=True),
+                # Right code the independent reviewer refused.
+                _done("b", verdict_passed=False, self_verdict_passed=True),
+                # A red check already decides: refusing here is nobody's mistake.
+                _done(
+                    "c",
+                    gating_green=False,
+                    verdict_passed=False,
+                    self_verdict_passed=False,
+                ),
+                # No answer from one of them, so it is a comparison of nothing.
+                _done("d", **wrong, self_verdict_passed=None),
+            ]
+        }
+    )
+    assert "| `independent` | 3 | 0 | 1 |" in table
+    assert "| `coder_self` | 3 | 1 | 0 |" in table
+
+
+# --------------------------------------------------------------------------------------
+# The command
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["two words"], "experiment name"),
+        (["ok", "--strategies", "cheapest_ever"], "cheapest_ever"),
+        (["ok", "--strategies", "frontier_always,frontier_always"], "twice"),
+        (["ok", "--only", "issue-99"], "issue-99"),
+    ],
+)
+def test_a_bad_command_is_refused_before_anything_is_touched(
+    argv: list[str], message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def touched() -> None:
+        raise AssertionError("the database was touched")
+
+    monkeypatch.setattr(runner, "prepare_database", touched)
+    with pytest.raises(SystemExit) as refused:
+        experiment.main([*argv, "--provider", "fake"])
+    assert message in str(refused.value)
