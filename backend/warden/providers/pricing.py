@@ -46,6 +46,9 @@ PRICES: dict[str, ModelPrice] = {
     "claude-opus-5": ModelPrice(Decimal("5.00"), Decimal("25.00")),
     "claude-sonnet-5": ModelPrice(Decimal("2.00"), Decimal("10.00")),
     "claude-haiku-4-5": ModelPrice(Decimal("1.00"), Decimal("5.00")),
+    # The name the API answers with when asked for the one above. Without its own row every cheap
+    # call would log the "no price" warning of `billed_model`, and nobody would read it any more.
+    "claude-haiku-4-5-20251001": ModelPrice(Decimal("1.00"), Decimal("5.00")),
     # The FakeProvider's model. Priced explicitly at zero rather than special-cased inside
     # cost_usd, so a scripted run goes down the same arithmetic as a real one and an
     # unpriced model still raises.

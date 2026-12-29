@@ -9,10 +9,9 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-from warden.providers.router import ModelTiers, Route, choose_route
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.anthropic_stub import AnthropicStub, StubReply, message_reply
 from tests.fake_tools import FakeWorkspace
@@ -27,11 +26,13 @@ from tests.test_provider_failures import (
 from warden.core import queue
 from warden.core.events import read_events
 from warden.core.loop import Budget, RunResult, run_task
+from warden.core.replay import ResumeState, rebuild
 from warden.core.worker import merge_budget, route_for
 from warden.identity.jwt import KeyPair
 from warden.models import AuditLog, Task
 from warden.policy.engine import DEFAULT_POLICY_FILE, load_policy
 from warden.providers.anthropic import AnthropicProvider
+from warden.providers.router import ModelTiers, Route, choose_route
 from warden.verify.reviewer import ProviderReviewer
 
 TIERS = ModelTiers(strong="claude-opus-5-5", cheap="claude-haiku-4-5")
@@ -56,6 +57,7 @@ async def _run(
     strategy: str = "cheap_first_escalate",
     checks: _Checks | None = None,
     budget: Budget | None = None,
+    resume: ResumeState | None = None,
 ) -> RunResult:
     task.routing_strategy = strategy
     task.experiment_id = "exp-1"
@@ -73,6 +75,7 @@ async def _run(
         budget=budget or Budget(max_usd=Decimal("1.00")),
         verifier=checks or _Checks(),
         reviewer=ProviderReviewer(provider),
+        resume=resume,
         route=choose_route(strategy, task.spec, TIERS),  # type: ignore[arg-type]
     )
 
@@ -113,6 +116,45 @@ async def test_a_cheap_attempt_that_fails_verification_queues_the_strong_one(
     audited = await session.scalar(select(AuditLog).where(AuditLog.action == "task.escalated"))
     assert audited is not None and audited.target_id == str(task.id)
     assert audited.details["to"] == str(child.id)
+
+
+async def test_a_worker_that_loses_the_task_while_escalating_leaves_one_attempt_not_two(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    keys: KeyPair,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lease is really taken, from another connection, after the second attempt was inserted
+    and before the first one ended. Neither may survive without the other."""
+    task = await _claimed_task(session)
+    real_enqueue = queue.enqueue
+
+    async def enqueue_then_lose_the_lease(*args: Any, **kwargs: Any) -> Task:
+        queued = await real_enqueue(*args, **kwargs)
+        async with session_factory() as other:
+            await other.execute(
+                update(Task).where(Task.id == task_id).values(claimed_by="worker-b")
+            )
+            await other.commit()
+        return queued
+
+    task_id = task.id
+    monkeypatch.setattr(queue, "enqueue", enqueue_then_lose_the_lease)
+    with pytest.raises(queue.LeaseLost):
+        await _run(session, keys, tmp_path, task, [_finish(), _rejection()])
+    monkeypatch.undo()
+
+    await session.refresh(task)
+    assert (task.status, task.claimed_by) == ("VERIFYING", "worker-b")
+    assert await _children(session, task) == []
+
+    # The new owner has the verdict on record, so it pays for no model call: no replies to give.
+    resume = rebuild(await read_events(session, task.id))
+    result = await _run(session, keys, tmp_path, task, [], resume=resume)
+    assert result.status == "FAILED"
+    [child] = await _children(session, task)
+    assert child.budget["max_usd"] == "0.997200"
 
 
 async def test_the_strong_attempt_is_the_last_one(
