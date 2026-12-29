@@ -68,6 +68,11 @@ do seu próprio SDK (`raise ProviderError(...) from exc`, que mantém a exceçã
 específico de provider atrás de `providers/`, e o adapter OpenAI-compatível (trilha 2.1) levantará
 o mesmo tipo sem o loop mudar.
 
+> **Atualização (ADR-011, dez/2026):** o erro também diz se foi queda (`transient`) e quantas
+> tentativas o SDK fez (`retries`). Com um fallback configurado, uma queda na primeira chamada de
+> uma conversa vai para o outro provider em vez de terminar a tarefa. A regra "sem retry do control
+> plane" continua: nunca se repete a chamada no mesmo provider.
+
 **Rejeitado:** capturar `anthropic.APIError` em `core/loop.py` (acopla o core a um SDK, e o
 `FakeProvider` e o adapter futuro precisariam de cláusulas próprias); capturar `Exception` em volta
 de `generate` (um bug do próprio loop, como um `KeyError` montando as mensagens, viraria um motivo

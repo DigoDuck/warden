@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     warden_provider: Literal["fake", "anthropic", "openai_compat"] = "fake"
     # Default model of the real provider; same value as providers/anthropic.py::DEFAULT_MODEL.
     warden_model: str = "claude-opus-5-5"
+    # Who starts a conversation when the provider above is down (ADR-011). Empty is off, and off is
+    # the default on purpose: a fallback sends the code to another company, at another price. The
+    # model has no default because a model name means nothing to another provider. Ignored with
+    # WARDEN_PROVIDER=fake.
+    warden_fallback_provider: Literal["", "anthropic", "openai_compat"] = ""
+    warden_fallback_model: str = ""
     # Floor of the process logs (telemetry/logs.py). The libraries listed in QUIET_LIBRARIES
     # stay at WARNING whatever this says.
     warden_log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -55,7 +61,8 @@ class Settings(BaseSettings):
     # http://localhost:11434/v1 for Ollama. Only OpenAI itself requires the key.
     warden_openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: SecretStr = SecretStr("")
-    # What WARDEN_MODEL costs on that server, in US$ per million tokens. No default: any model
+    # What the model used on that server costs (WARDEN_MODEL, or WARDEN_FALLBACK_MODEL when the
+    # server is the fallback), in US$ per million tokens. No default: any model
     # can be behind the URL, and a guessed price would make the spend cap count the wrong
     # money. 0 declares it free (a local model). NaN and Infinity are refused as in the cap.
     warden_openai_input_usd_per_mtok: Decimal | None = Field(

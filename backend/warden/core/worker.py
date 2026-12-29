@@ -752,6 +752,9 @@ async def main() -> int:  # pragma: no cover - process entry point
             loop.add_signal_handler(getattr(signal, signame), worker.stop)
 
     model = {"model": settings.warden_model} if settings.warden_provider != "fake" else {}
+    if settings.warden_provider != "fake" and settings.warden_fallback_provider:
+        model["fallback_provider"] = settings.warden_fallback_provider
+        model["fallback_model"] = settings.warden_fallback_model
     log.info(
         "worker.started",
         provider=settings.warden_provider,

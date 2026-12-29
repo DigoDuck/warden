@@ -14,7 +14,7 @@ contract. The router (week 8) picks a provider per task, never per iteration.
 from collections.abc import Sequence
 from typing import Any, Final, Literal, Protocol
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # Every terminal and continuation signal the API can return. Taken from the SDK's own
 # Literal rather than from memory: `model_context_window_exceeded` is easy to miss and is
@@ -86,6 +86,9 @@ class AssistantMessage(BaseModel):
 
     role: Literal["assistant"] = "assistant"
     raw_content: Any
+    # Who wrote it, and so the only one who can read it back (ADR-011). None on a turn replayed
+    # from an event recorded before this was.
+    provider: str | None = None
 
 
 class ToolResultsMessage(BaseModel):
@@ -100,6 +103,20 @@ class ToolResultsMessage(BaseModel):
 
 
 Message = UserMessage | AssistantMessage | ToolResultsMessage
+
+
+class Fallback(BaseModel):
+    """Why a call was made to another provider than the configured one (ADR-011)."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    # The one that should have answered.
+    provider: str
+    reason: str
+    # Its failure, which is a model call of its own and is recorded as one. None when its circuit
+    # was open and it was not asked at all.
+    error: "ProviderError | None" = None
+    latency_ms: int = 0
 
 
 class Completion(BaseModel):
@@ -121,6 +138,9 @@ class Completion(BaseModel):
     # Used only to price a response whose own name has no price (ADR-035). `None` for a
     # Completion built by hand: pricing then behaves as before.
     requested_model: str | None = None
+    # Attempts the provider's own client repeated before this answer (ADR-035).
+    retries: int = 0
+    fallback: Fallback | None = None
 
     @field_validator("model")
     @classmethod
@@ -152,6 +172,8 @@ class ProviderError(Exception):
         status_code: int | None = None,
         usage: Usage | None = None,
         response_model: str | None = None,
+        transient: bool = False,
+        retries: int = 0,
     ) -> None:
         self.provider = provider
         # The requested model. `response_model` is what answered, when anything did.
@@ -164,6 +186,12 @@ class ProviderError(Exception):
         self.response_model = (
             response_model[:MAX_MODEL_NAME_CHARS] if response_model is not None else None
         )
+        # An outage (nobody there, overloaded, a 5xx) as opposed to a mistake on our side. Only
+        # the adapter can tell; what may be done about it is decided elsewhere (ADR-011).
+        self.transient = transient
+        self.retries = retries
+        # Set when this failed call was itself the fallback of another one.
+        self.fallback: Fallback | None = None
         super().__init__(str(self))
 
     def __str__(self) -> str:
@@ -171,6 +199,27 @@ class ProviderError(Exception):
             self.error_type if self.status_code is None else f"{self.error_type} {self.status_code}"
         )
         return f"{head}: {self.detail}"
+
+
+# `Fallback` holds a ProviderError and `Completion` holds a Fallback, and the error is defined
+# after both.
+Fallback.model_rebuild()
+Completion.model_rebuild()
+
+# The statuses both SDKs retry, besides every 5xx: a timeout, a conflict, a rate limit.
+_TRANSIENT_STATUSES: Final = frozenset({408, 409, 429})
+
+
+def is_transient_status(status_code: int | None) -> bool:
+    return status_code is not None and (status_code in _TRANSIENT_STATUSES or status_code >= 500)
+
+
+def retries_before(exc: Exception) -> int:
+    """How many times the SDK had already retried when it gave up with `exc`. Both SDKs number
+    their attempts in this request header, and nothing on the exception itself says it."""
+    request = getattr(exc, "request", None)
+    count = request.headers.get("x-stainless-retry-count", "0") if request is not None else "0"
+    return int(count) if count.isdecimal() else 0
 
 
 class ModelProvider(Protocol):

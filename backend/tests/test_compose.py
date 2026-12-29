@@ -19,6 +19,8 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 WORKER_VARIABLES = (
     "WARDEN_PROVIDER",
     "WARDEN_MODEL",
+    "WARDEN_FALLBACK_PROVIDER",
+    "WARDEN_FALLBACK_MODEL",
     "WARDEN_TASK_MAX_USD",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",

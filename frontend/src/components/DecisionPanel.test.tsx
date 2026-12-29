@@ -25,6 +25,8 @@ const VERDICT = {
   findings: [],
   verifier: "independent",
   malformed_reason: null,
+  model: "claude-opus-5-5",
+  fallback_from: null,
   created_at: "2026-01-01T00:00:00Z",
 };
 
@@ -46,6 +48,21 @@ describe("DecisionPanel", () => {
     expect(within(verdict).queryByText("Verified")).not.toBeInTheDocument();
     // And nothing on this tab claims to be verified: that word is for evidence only.
     expect(screen.queryByText("Verified")).not.toBeInTheDocument();
+  });
+
+  it("names the model that gave the verdict", () => {
+    render(<DecisionPanel task={task({ verdict: VERDICT })} />);
+    const verdict = screen.getByRole("region", { name: /reviewer verdict/i });
+    expect(within(verdict).getByText("claude-opus-5-5")).toBeInTheDocument();
+    expect(within(verdict).queryByText(/fallback/i)).not.toBeInTheDocument();
+  });
+
+  it("says when the verdict came from a fallback, on a rejection and on a malformed answer too", () => {
+    const fallback = { model: "qwen", fallback_from: "anthropic" };
+    const { rerender } = render(<DecisionPanel task={task({ verdict: { ...VERDICT, ...fallback, passed: false } })} />);
+    expect(screen.getByText(/Fallback from anthropic/)).toBeInTheDocument();
+    rerender(<DecisionPanel task={task({ verdict: { ...VERDICT, ...fallback, malformed_reason: "no call" } })} />);
+    expect(screen.getByText(/Fallback from anthropic/)).toBeInTheDocument();
   });
 
   it("lists the findings of a rejecting verdict", () => {

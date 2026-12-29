@@ -124,6 +124,17 @@ def _model_attributes(completion: Completion, cost: Decimal, latency_ms: int) ->
     }
 
 
+def _answered_by(completion: Completion) -> dict[str, str]:
+    """The event fields that say who answered. `provider` is not only for display: replay gives
+    it back to the assistant turn, which is what keeps a resumed conversation where it started
+    (ADR-011)."""
+    who = {"provider": completion.provider, "model": completion.model}
+    if completion.fallback is not None:
+        who["fallback_from"] = completion.fallback.provider
+        who["fallback_reason"] = completion.fallback.reason
+    return who
+
+
 class _RunStopped(Exception):
     """Ends a run early with a specific terminal status.
 
@@ -154,9 +165,11 @@ def provider_failure_reason(purpose: str, error: ProviderError) -> str:
     """The reason a task ended FAILED because of a provider error (ADR-035 D5). The error text
     is the provider's, so it is untrusted: redacted, then bounded. `audit.append` does not
     redact its details and the reason lands there verbatim, so this is the only gate."""
-    return broker.redact(f"{PROVIDER_ERROR_REASON_PREFIX}{purpose} call: {error}")[
-        :MAX_REASON_CHARS
-    ]
+    text = f"{PROVIDER_ERROR_REASON_PREFIX}{purpose} call: {error}"
+    if error.fallback is not None:
+        # Both, because the first one is the outage and the last one is only its consequence.
+        text += f" (asked after {error.fallback.provider} failed: {error.fallback.reason})"
+    return broker.redact(text)[:MAX_REASON_CHARS]
 
 
 class ModelCallFailed(Exception):
@@ -551,7 +564,7 @@ async def run_task(
                     task.id,
                     events.MODEL_CALLED,
                     {
-                        "model": completion.model,
+                        **_answered_by(completion),
                         "stop_reason": completion.stop_reason,
                         "tokens_in": completion.usage.input_tokens,
                         "tokens_out": completion.usage.output_tokens,
@@ -606,7 +619,11 @@ async def run_task(
                         reason=f"unusable stop_reason: {completion.stop_reason}",
                     )
 
-                messages.append(AssistantMessage(raw_content=completion.raw_content))
+                messages.append(
+                    AssistantMessage(
+                        raw_content=completion.raw_content, provider=completion.provider
+                    )
+                )
 
                 if completion.stop_reason == "pause_turn":
                     # The model paused mid-turn; resending the history continues it. The turn
@@ -1208,7 +1225,10 @@ async def _plan(
             session, task.id, result.completion, purpose="planner", latency_ms=latency_ms
         )
         plan_span.set(_model_attributes(result.completion, call.cost_usd, latency_ms))
-    payload: dict[str, Any] = {"cost_usd": str(call.cost_usd)}
+    payload: dict[str, Any] = {
+        "cost_usd": str(call.cost_usd),
+        **_answered_by(result.completion),
+    }
     message: UserMessage | None = None
     if result.plan is not None:
         payload["plan"] = result.plan.model_dump()
@@ -1369,6 +1389,7 @@ async def _verify_and_finish(
                 "passed": fields["passed"],
                 "malformed": review.malformed_reason is not None,
                 "cost_usd": str(call.cost_usd),
+                **_answered_by(review.completion),
             },
         )
         spent += call.cost_usd

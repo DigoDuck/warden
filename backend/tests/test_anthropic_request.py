@@ -13,12 +13,29 @@ from warden.providers.anthropic import DEFAULT_EFFORT, DEFAULT_MODEL, AnthropicP
 from warden.providers.base import UserMessage
 
 
+class _RecordedResponse:
+    """What `with_raw_response.create` gives back: the parsed message is one await further."""
+
+    retries_taken = 0
+
+    def __init__(self, message: AnthropicMessage) -> None:
+        self._message = message
+
+    async def parse(self) -> AnthropicMessage:
+        return self._message
+
+
 class _RecordingMessages:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.with_raw_response = self
 
-    async def create(self, **kwargs: Any) -> AnthropicMessage:
+    async def create(self, **kwargs: Any) -> _RecordedResponse:
         self.calls.append(kwargs)
+        return _RecordedResponse(self._message(kwargs))
+
+    @staticmethod
+    def _message(kwargs: dict[str, Any]) -> AnthropicMessage:
         return AnthropicMessage.model_validate(
             {
                 "id": "msg_test",

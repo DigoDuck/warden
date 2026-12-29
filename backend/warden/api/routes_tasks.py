@@ -124,6 +124,11 @@ async def _to_task_out(session: AsyncSession, task: Task) -> TaskOut:
     verdict = await session.scalar(
         select(Verdict).where(Verdict.task_id == task.id, Verdict.verifier == "independent")
     )
+    review = (
+        await session.get(ModelCall, verdict.model_call_id)
+        if verdict is not None and verdict.model_call_id is not None
+        else None
+    )
     return TaskOut(
         id=task.id,
         status=task.status,
@@ -143,6 +148,8 @@ async def _to_task_out(session: AsyncSession, task: Task) -> TaskOut:
                 findings=list(verdict.findings),
                 verifier=verdict.verifier,
                 malformed_reason=verdict.malformed_reason,
+                model=review.model if review is not None else None,
+                fallback_from=review.fallback_from if review is not None else None,
                 created_at=verdict.created_at,
             )
             if verdict is not None

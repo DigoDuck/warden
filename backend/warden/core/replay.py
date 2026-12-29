@@ -177,7 +177,11 @@ def rebuild(task_events: Sequence[TaskEvent]) -> ResumeState:
             model_called = True
             state.spent += Decimal(str(payload.get("cost_usd", "0")))
             if "raw_content" in payload:
-                state.messages.append(AssistantMessage(raw_content=payload["raw_content"]))
+                state.messages.append(
+                    AssistantMessage(
+                        raw_content=payload["raw_content"], provider=payload.get("provider")
+                    )
+                )
 
         elif event.type == ev.TOOL_REQUESTED:
             # First request wins. The loop records each call once, but everything below

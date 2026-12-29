@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from warden.identity import broker
 from warden.models import Evidence, ModelCall, PolicyDecision, TaskEvent, ToolCall, Verdict
 from warden.policy.engine import Decision
-from warden.providers.base import Completion, ProviderError
+from warden.providers.base import Completion, Fallback, ProviderError
 from warden.providers.base import ToolCall as ProviderToolCall
 from warden.providers.pricing import billed_model, cost_usd
 
@@ -172,7 +172,12 @@ async def add_model_call(
     latency_ms: int,
 ) -> ModelCall:
     """Persist one model call. Cost is computed here, next to the tokens that produced it,
-    so the number in the database and the number the loop bills are the same number."""
+    so the number in the database and the number the loop bills are the same number.
+
+    A call answered by the fallback (ADR-011) is two calls, and each gets its row and its own
+    latency. The first one's cost is not in the returned row and does not have to be: a call only
+    falls back when no response arrived, and that is recorded as costing 0."""
+    fallback = await _add_skipped_call(session, task_id, completion.fallback, purpose=purpose)
     row = ModelCall(
         task_id=task_id,
         provider=completion.provider,
@@ -183,12 +188,26 @@ async def add_model_call(
         cost_usd=cost_usd(
             billed_model(completion.model, completion.requested_model), completion.usage
         ),
-        latency_ms=latency_ms,
+        latency_ms=latency_ms - (fallback.latency_ms if fallback else 0),
+        retries=completion.retries,
+        fallback_from=fallback.provider if fallback else None,
         error=completion.refusal.explanation if completion.refusal else None,
     )
     session.add(row)
     await session.flush()
     return row
+
+
+async def _add_skipped_call(
+    session: AsyncSession, task_id: UUID, fallback: Fallback | None, *, purpose: str
+) -> Fallback | None:
+    """Record the attempt a fallback came after, if there was one: with the circuit open the
+    provider was never asked. Returns `fallback` so the two callers read as one step."""
+    if fallback is not None and fallback.error is not None:
+        await add_failed_model_call(
+            session, task_id, fallback.error, purpose=purpose, latency_ms=fallback.latency_ms
+        )
+    return fallback
 
 
 async def add_failed_model_call(
@@ -210,6 +229,7 @@ async def add_failed_model_call(
     costs 0 here, which is the best that can be recorded without a response (ADR-035 residual
     risk: a timeout may still be billed). `error` is redacted: it is the provider's text.
     """
+    fallback = await _add_skipped_call(session, task_id, error.fallback, purpose=purpose)
     cost = Decimal(0)
     if error.usage is not None:
         # Same price rule as any call (D7): the response's model when priced, else the requested
@@ -223,7 +243,9 @@ async def add_failed_model_call(
         tokens_in=error.usage.input_tokens if error.usage else 0,
         tokens_out=error.usage.output_tokens if error.usage else 0,
         cost_usd=cost,
-        latency_ms=latency_ms,
+        latency_ms=latency_ms - (fallback.latency_ms if fallback else 0),
+        retries=error.retries,
+        fallback_from=fallback.provider if fallback else None,
         error=broker.redact(str(error)),
     )
     session.add(row)

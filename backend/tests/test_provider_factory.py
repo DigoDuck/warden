@@ -220,6 +220,7 @@ def test_the_suite_never_sees_a_real_provider() -> None:
     assert os.environ.get("WARDEN_PROVIDER") == "fake"
     assert os.environ.get("ANTHROPIC_API_KEY") == ""
     assert os.environ.get("OPENAI_API_KEY") == ""
+    assert os.environ.get("WARDEN_FALLBACK_PROVIDER") == ""
     assert os.environ.get("WARDEN_DAILY_SPEND_CAP_USD") == "1000000"
     assert os.environ.get("WARDEN_TASK_MAX_USD") == "1.00"
     settings = get_settings()
