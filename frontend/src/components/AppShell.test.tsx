@@ -65,7 +65,7 @@ describe("AppShell", () => {
     const operate = within(nav).getByRole("list", { name: "Operate" });
     expect(within(operate).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/", "/approvals"]);
     const govern = within(nav).getByRole("list", { name: "Govern" });
-    expect(within(govern).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/metrics"]);
+    expect(within(govern).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/policies", "/audit", "/metrics"]);
     expect(within(nav).getByRole("link", { name: "New task" })).toHaveAttribute("href", "/tasks/new");
     expect(within(nav).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
     expect(NAV_GROUPS.map((g) => g.label)).toEqual(["Operate", "Govern"]);

@@ -1,5 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, ClipboardCheck, ListChecks, Menu, Plus, Settings, type LucideIcon } from "lucide-react";
+import {
+  BarChart3,
+  ClipboardCheck,
+  ListChecks,
+  Menu,
+  Plus,
+  ScrollText,
+  Settings,
+  Shield,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { apiFetch } from "../api/client";
@@ -24,7 +34,14 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { to: "/approvals", label: "Approvals", icon: ClipboardCheck, badge: true },
     ],
   },
-  { label: "Govern", items: [{ to: "/metrics", label: "Metrics", icon: BarChart3 }] },
+  {
+    label: "Govern",
+    items: [
+      { to: "/policies", label: "Policies", icon: Shield },
+      { to: "/audit", label: "Audit", icon: ScrollText },
+      { to: "/metrics", label: "Metrics", icon: BarChart3 },
+    ],
+  },
 ];
 
 const SETTINGS_ITEM: NavItem = { to: "/settings", label: "Settings", icon: Settings };

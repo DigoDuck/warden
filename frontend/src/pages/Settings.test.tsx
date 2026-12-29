@@ -31,6 +31,11 @@ describe("Settings", () => {
     expect(screen.getByLabelText("Token")).toHaveAccessibleDescription(/paste a token/i);
   });
 
+  it("suggests a token with the scopes every screen reads", () => {
+    renderSettings();
+    expect(screen.getByText(/make user-token/)).toHaveTextContent("policies:read");
+  });
+
   it("clears the stored token", async () => {
     setToken("abc");
     renderSettings();
