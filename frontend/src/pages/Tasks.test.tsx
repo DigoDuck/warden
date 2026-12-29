@@ -18,6 +18,7 @@ function task(overrides: Partial<Record<string, unknown>> = {}) {
     finished_at: null,
     cost_usd: "0.125000",
     trace_id: null,
+    escalated_from: null,
     ...overrides,
   };
 }
@@ -110,6 +111,14 @@ describe("Tasks", () => {
       "href",
       `/tasks/${ID}`,
     );
+  });
+
+  it("tells an escalation from the task it came from, which has the same text", async () => {
+    serve([task({ id: "second", escalated_from: ID }), task()]);
+    renderTasks();
+    const link = await screen.findByRole("link", { name: /escalated from/i });
+    expect(link).toHaveAttribute("href", `/tasks/${ID}`);
+    expect(screen.getAllByRole("link", { name: /escalated from/i })).toHaveLength(1);
   });
 
   it("links a traced task to Jaeger in a new tab", async () => {

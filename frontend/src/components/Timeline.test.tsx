@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { Timeline } from "./Timeline";
 import type { StreamedEvent } from "../hooks/useTaskEventStream";
@@ -13,7 +14,7 @@ function event(type: string, payload: Record<string, unknown> = {}): StreamedEve
 
 /** Renders one event on its own and returns its row. */
 function row(type: string, payload: Record<string, unknown>) {
-  render(<Timeline events={[event(type, payload)]} />);
+  render(<Timeline events={[event(type, payload)]} />, { wrapper: MemoryRouter });
   return within(screen.getAllByRole("listitem")[0]);
 }
 
@@ -28,7 +29,7 @@ const ARGS = { path: "src/app.py", content: "print(1)\n" };
 
 describe("Timeline events", () => {
   it("shows an empty state when there are no events yet", () => {
-    render(<Timeline events={[]} />);
+    render(<Timeline events={[]} />, { wrapper: MemoryRouter });
     expect(screen.getByText("No events yet.")).toBeInTheDocument();
   });
 
@@ -83,6 +84,20 @@ describe("Timeline events", () => {
   it("says nothing about a fallback when there was none", () => {
     row("model.called", { provider: "anthropic", model: "claude-x" });
     expect(surface()).not.toMatch(/fallback/i);
+  });
+
+  it("task.created says which model was chosen and why", () => {
+    const item = row("task.created", {
+      policy_hash: "h",
+      route: { strategy: "capability_based", model: "claude-haiku-4-5", reason: "a simple code change", escalates: false },
+    });
+    expect(item.getByText("claude-haiku-4-5")).toBeInTheDocument();
+    expect(surface()).toContain("a simple code change");
+  });
+
+  it("task.finished links to the attempt that follows", () => {
+    const item = row("task.finished", { status: "FAILED", iterations: 1, cost_usd: "0", escalated_to: "abc" });
+    expect(item.getByRole("link", { name: /escalated/i })).toHaveAttribute("href", "/tasks/abc");
   });
 
   it("iteration.started", () => {
@@ -303,7 +318,7 @@ describe("Timeline grouping", () => {
   const toggle = (name: RegExp) => screen.getByRole("button", { name });
 
   it("groups by iteration, with setup, verification and publication apart, each with a count", () => {
-    render(<Timeline events={run()} />);
+    render(<Timeline events={run()} />, { wrapper: MemoryRouter });
     expect(screen.getAllByRole("button", { expanded: false }).map((b) => b.textContent)).toEqual([
       "Setup2 events",
       "Iteration 12 events",
@@ -314,7 +329,7 @@ describe("Timeline grouping", () => {
   });
 
   it("opens only the latest group, and any group on demand", async () => {
-    render(<Timeline events={run()} />);
+    render(<Timeline events={run()} />, { wrapper: MemoryRouter });
     expect(toggle(/publication/i)).toHaveAttribute("aria-expanded", "true");
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
 
@@ -326,10 +341,10 @@ describe("Timeline grouping", () => {
 
   it("follows the newest group as events arrive, keeping what the reader opened", async () => {
     const first = [event("task.created"), event("iteration.started", { n: 1 })];
-    const view = render(<Timeline events={first} />);
+    const view = render(<Timeline events={first} />, { wrapper: MemoryRouter });
     await userEvent.click(toggle(/^setup/i));
 
-    view.rerender(<Timeline events={[...first, event("iteration.started", { n: 2 })]} />);
+    view.rerender(<Timeline events={[...first, event("iteration.started", { n: 2 })]} />, { wrapper: MemoryRouter });
 
     expect(toggle(/iteration 2/i)).toHaveAttribute("aria-expanded", "true");
     expect(toggle(/iteration 1/i)).toHaveAttribute("aria-expanded", "false");

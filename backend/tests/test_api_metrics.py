@@ -231,11 +231,11 @@ async def test_strategy_filters_by_the_tasks_routing_strategy(
 ) -> None:
     user = await _user(session_factory)
     await _task(session_factory, user, "SUCCEEDED", strategy="frontier_always")
-    await _task(session_factory, user, "SUCCEEDED", strategy="cheap_first")
-    await _task(session_factory, user, "FAILED", strategy="cheap_first")
+    await _task(session_factory, user, "SUCCEEDED", strategy="cheap_first_escalate")
+    await _task(session_factory, user, "FAILED", strategy="cheap_first_escalate")
     headers = await _headers(session_factory, keys, user, ["tasks:read"])
 
     response = await client.get(
-        "/metrics/summary", headers=headers, params={"strategy": "cheap_first"}
+        "/metrics/summary", headers=headers, params={"strategy": "cheap_first_escalate"}
     )
     assert response.json()["tasks"] == 2
