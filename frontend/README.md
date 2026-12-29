@@ -7,8 +7,8 @@ pelo ADR-024. Há paleta e fontes (Fira Sans e Fira Code, self-hosted), mas **n�
 componentes** (shadcn ou outro): os componentes são próprios, em `src/components/ui/`.
 
 A interface é em inglês. Rotas: `/` (Tasks), `/tasks/new`, `/tasks/:id`, `/approvals`, `/policies`
-(regras e simulação), `/audit` (trilha e verificação da cadeia), `/metrics` e
-`/settings`; qualquer outro caminho mostra a tela 404.
+(regras e simulação), `/audit` (trilha e verificação da cadeia), `/metrics`, `/users`
+(administração, escopo `users:manage`) e `/login`; qualquer outro caminho mostra a tela 404.
 
 ## Rodar localmente
 
@@ -46,16 +46,18 @@ build estático e repassa `/api` para a `api`); TLS e domínio público ficam pa
 o bearer token (ver abaixo), e transforma qualquer resposta não 2xx em um `ApiError`
 tipado em vez de deixar o chamador checar `response.status` manualmente.
 
-## Autenticação de desenvolvimento
+## Login e sessão
 
-Não existe `/auth/login` ainda (ADR-020). A tela "Settings" (`/settings`) pede que o usuário cole o
-token gerado por `make user-token email=... scopes="tasks:write tasks:read audit:read approvals:read
-approvals:decide policies:read" role=worker` no backend. Um usuário criado sem `role=worker` recebe o papel
-`user`, cujas tarefas só leem o repositório, e o comando nunca altera o papel de um usuário que
-já existe (ADR-030). O token fica em `sessionStorage`, nunca em `localStorage`: é um token de dev
-colado à mão, válido só para a aba/janela atual, e não deve sobreviver a um "abrir em nova aba" nem
-ser reaproveitado achando que ainda é válido depois de fechado o navegador. Uma resposta 401
-de qualquer chamada devolve o usuário a essa tela.
+Toda rota, menos `/login`, pede sessão (ADR-039). O primeiro admin é criado no backend com
+`python -m warden.api.create_admin --email ...` (ou `make admin email=...`); os demais usuários, na
+tela "Users". A tela "Sign in" chama `POST /auth/login` e guarda o token em `sessionStorage`, como
+bearer, nunca em `localStorage`: ele vale só para a aba atual. `GET /me` diz quem está logado e
+com quais escopos, e a navegação esconde o que o papel não abre (quem autoriza é a API; cada tela
+mantém o próprio estado 403). "Sign out" chama `POST /auth/logout`, que revoga o token. Uma
+resposta 401 de qualquer chamada limpa o token e o cache e volta para `/login`, que leva de volta
+à tela em que o usuário estava.
+
+`make user-token` continua existindo só como caminho de dev e CI.
 
 ## Por que cada dependência não óbvia
 
