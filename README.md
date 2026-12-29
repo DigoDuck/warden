@@ -15,8 +15,8 @@ Em construção. Fonte de verdade do escopo:
 - [`docs/briefing.md`](docs/briefing.md) — produto, arquitetura, stack e decisões fechadas.
 - [`docs/plano-12-semanas.md`](docs/plano-12-semanas.md) — plano de execução, semana a semana.
 - [`docs/plano-finalizacao.md`](docs/plano-finalizacao.md): plano atual: oito fases até a `v1.0.0`.
-- [`docs/metrics.md`](docs/metrics.md) — o que já foi medido de verdade (behavioral evals hoje;
-  capability evals quando a chave da Anthropic chegar).
+- [`docs/metrics.md`](docs/metrics.md) — o que já foi medido de verdade: behavioral evals e a
+  primeira rodada do `coding_v1` com modelo real.
 - [`docs/adr/`](docs/adr/) — decisões não óbvias, uma por arquivo.
 
 ## Quickstart (Docker, sem chave de API)

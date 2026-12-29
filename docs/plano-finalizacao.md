@@ -37,7 +37,7 @@ afirmações do currículo são verdadeiras e têm número medido com data, data
 | Escopo | Núcleo inteiro até v0.3 (semanas 8 a 11). `[ADV]` fora (segundo runtime, multi-agent, K8s) | minha recomendação |
 | Demo | VPS em modo demo guiado (cenários roteirizados, FakeProvider, teto global) + vídeo com modelo real | minha recomendação |
 | Visual | Manter a identidade, densificar e padronizar cedo; telas novas já nascem no padrão | minha recomendação |
-| Idioma da UI | Português (convenção do repo). Decisão final na abertura da Fase 1: se o alvo for vaga internacional, trocar para inglês durante a reforma das telas, que é o momento mais barato | a decidir |
+| Idioma da UI | Inglês. Trocado durante a reforma das telas; os docs seguem em português (`PRODUCT.md`) | decisão dele, 27/12/2026 |
 
 ## Desvios do briefing já decididos
 
@@ -126,6 +126,20 @@ regras para diálogo, abas e cards.
 Pronto quando: `docker compose up`, criar o admin, e daí em diante tudo pelo navegador; os achados
 2, 3, 4, 6 e 7 da auditoria fechados; e2e verde no CI; nenhuma tela com JSON cru ou "Carregando..."
 sem esqueleto.
+
+**Conferência da checklist (29/12/2026, na branch do #72, que reúne os nove PRs da fase):**
+
+| Item | Resultado | Prova |
+|---|---|---|
+| Criar o admin e fazer o resto pelo navegador | ok, fora do Compose | job `e2e` do CI: entrar, submeter, ver o deny, aprovar, concluir; o admin por comando foi testado contra uma API local |
+| O mesmo com `docker compose up` | **não conferido** | o e2e sobe os processos direto, sem o Compose |
+| Achados 2, 3, 4, 6 e 7 da auditoria | ok | 2, 4 e 7 no #66; 3 e 6 no #67 |
+| e2e verde no CI | ok | job `e2e` do #72 |
+| Nenhuma tela com JSON cru | ok | busca por `JSON.stringify` e `JsonView` em `frontend/src`: só atrás de "Raw". Um objeto aninhado em argumento ou regra ainda cairia em JSON; nenhuma tool ou regra atual produz um |
+| Nenhuma tela com "Carregando..." sem esqueleto | ok | todo estado de carga usa `Skeleton`, `TableSkeleton` ou `PanelLoading` |
+
+Falta para fechar a fase: CI verde da `main` depois dos merges, a linha do journal (o arquivo ainda
+está no #32) e a tag `v0.1.1`. A `v0.1.0` da Fase 0 também não foi criada.
 
 ### Fase 2: roteamento medido e resiliência (tag `v0.2.0`)
 
