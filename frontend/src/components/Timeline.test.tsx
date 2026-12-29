@@ -89,9 +89,9 @@ describe("Timeline events", () => {
   it("task.created says which model was chosen and why", () => {
     const item = row("task.created", {
       policy_hash: "h",
-      route: { strategy: "capability_based", model: "claude-haiku-4-5", reason: "a simple code change", escalates: false },
+      route: { strategy: "capability_based", model: "claude-haiku-5-5", reason: "a simple code change", escalates: false },
     });
-    expect(item.getByText("claude-haiku-4-5")).toBeInTheDocument();
+    expect(item.getByText("claude-haiku-5-5")).toBeInTheDocument();
     expect(surface()).toContain("a simple code change");
   });
 

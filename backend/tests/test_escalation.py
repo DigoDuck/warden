@@ -35,7 +35,7 @@ from warden.providers.anthropic import AnthropicProvider
 from warden.providers.router import ModelTiers, Route, choose_route
 from warden.verify.reviewer import ProviderReviewer
 
-TIERS = ModelTiers(strong="claude-opus-5-5", cheap="claude-haiku-4-5")
+TIERS = ModelTiers(strong="claude-opus-5-5", cheap="claude-haiku-5-5")
 
 
 class _RedTests(_Checks):
@@ -241,7 +241,7 @@ async def test_a_resumed_task_keeps_its_model_when_the_configuration_changed(
     task = await _claimed_task(session)
     await _run(session, keys, tmp_path, task, [_finish(), _verdict()])
     created = (await read_events(session, task.id))[0]
-    assert created.payload["route"]["model"] == "claude-haiku-4-5"
+    assert created.payload["route"]["model"] == "claude-haiku-5-5"
 
     route = await route_for(session, task, ModelTiers(strong="newer", cheap="cheaper"))
     assert route == Route.model_validate(created.payload["route"])

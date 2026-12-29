@@ -4,12 +4,10 @@ No model is asked anything here, on purpose: the route is decided by rules a per
 the reason it gives is part of what is tested.
 """
 
-import json
 from decimal import Decimal
 
 import pytest
 from pydantic import SecretStr
-from warden.providers.router import ModelTiers, RoutedProvider, choose_route, profile_spec
 
 from tests import fake_secrets
 from tests.anthropic_stub import AnthropicStub, message_reply
@@ -18,6 +16,7 @@ from warden.policy.engine import DEFAULT_POLICY_FILE
 from warden.providers.anthropic import DEFAULT_CHEAP_MODEL, DEFAULT_MODEL, AnthropicProvider
 from warden.providers.base import UserMessage
 from warden.providers.factory import ProviderConfigError, model_tiers
+from warden.providers.router import ModelTiers, RoutedProvider, choose_route, profile_spec
 
 ISSUES = DEFAULT_POLICY_FILE.parents[1] / "examples" / "target-repo" / "issues"
 TIERS = ModelTiers(strong="strong", cheap="cheap")
@@ -109,20 +108,21 @@ def test_with_no_cheaper_model_every_strategy_is_the_strong_one(strategy: str) -
 async def test_a_routed_provider_asks_for_the_routed_model() -> None:
     stub = AnthropicStub([message_reply(text="ok"), message_reply(text="ok")])
     provider = AnthropicProvider(stub.client(), model="claude-opus-5-5")
-    await RoutedProvider(provider, "claude-haiku-4-5").generate([UserMessage(text="hi")])
+    await RoutedProvider(provider, "claude-haiku-5-5").generate([UserMessage(text="hi")])
     await provider.generate([UserMessage(text="hi")])
-    assert [r["model"] for r in stub.requests] == ["claude-haiku-4-5", "claude-opus-5-5"]
+    assert [r["model"] for r in stub.requests] == ["claude-haiku-5-5", "claude-opus-5-5"]
 
 
-async def test_effort_is_not_sent_to_a_model_that_refuses_it() -> None:
-    """Claude Haiku 4.5 answers 400 to `output_config.effort`: every cheap task would fail."""
-    stub = AnthropicStub([message_reply(text="ok"), message_reply(text="ok")])
+async def test_effort_is_sent_only_to_a_model_that_accepts_it() -> None:
+    """Claude Haiku 4.5 answers 400 to `output_config.effort`. It is not the default, but it has a
+    price, so startup accepts it as WARDEN_CHEAP_MODEL."""
+    models = ["claude-haiku-4-5", "claude-haiku-5-5", "claude-opus-5-5"]
+    stub = AnthropicStub([message_reply(text="ok") for _ in models])
     provider = AnthropicProvider(stub.client(), model="claude-opus-5-5")
-    await provider.generate([UserMessage(text="hi")], model="claude-haiku-4-5")
-    await provider.generate([UserMessage(text="hi")])
-    assert "output_config" not in stub.requests[0]
-    assert stub.requests[1]["output_config"] == {"effort": "high"}
-    assert "claude-haiku-4-5" in json.dumps(stub.requests[0])
+    for model in models:
+        await provider.generate([UserMessage(text="hi")], model=model)
+    high = {"effort": "high"}
+    assert [r.get("output_config") for r in stub.requests] == [None, high, high]
 
 
 # --- which two models ------------------------------------------------------------------------
@@ -142,13 +142,13 @@ def _settings(**values: object) -> Settings:
 
 def test_the_tiers_of_the_anthropic_provider() -> None:
     assert model_tiers(_settings()) == ModelTiers(DEFAULT_MODEL, DEFAULT_CHEAP_MODEL)
-    assert DEFAULT_CHEAP_MODEL == "claude-haiku-4-5"
+    assert DEFAULT_CHEAP_MODEL == "claude-haiku-5-5"
     chosen = model_tiers(_settings(warden_cheap_model="claude-sonnet-5"))
     assert chosen.cheap == "claude-sonnet-5"
 
 
 def test_a_strong_model_that_is_the_cheap_one_leaves_no_cheaper_model() -> None:
-    assert model_tiers(_settings(warden_model="claude-haiku-4-5")).cheap is None
+    assert model_tiers(_settings(warden_model="claude-haiku-5-5")).cheap is None
 
 
 def test_an_unpriced_cheap_model_is_refused_at_startup() -> None:

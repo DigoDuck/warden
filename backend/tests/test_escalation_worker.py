@@ -95,7 +95,6 @@ async def test_the_cheap_model_goes_first_and_the_strong_one_reviews_and_follows
             proc.terminate()
             proc.wait(timeout=60)
 
-    cheap, strong = "claude-haiku-4-5", "claude-opus-5-5"
+    cheap, strong = "claude-haiku-5-5", "claude-opus-5-5"
     # Planner and agent on the routed model, the reviewer always on the strong one.
     assert [r["model"] for r in stub.requests] == [cheap, cheap, strong, strong, strong, strong]
-    assert ["output_config" in r for r in stub.requests] == [False, False, True, True, True, True]
