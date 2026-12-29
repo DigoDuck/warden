@@ -34,6 +34,10 @@ docker compose exec api python -m warden.api.user_token   --email voce@exemplo.c
    tarefa termina **Concluída** (a verificação roda lint, tipos e testes no sandbox, leva ~1 min).
 3. `docker compose down -v` apaga tudo, inclusive o banco e a chave.
 
+Login por senha (ADR-039): `docker compose exec api python -m warden.api.create_admin --email voce@exemplo.com`
+cria o primeiro admin e pede a senha. `POST /auth/login` devolve o token; a tela de login chega
+na trilha 1.3, e até lá a UI usa o token colado como acima.
+
 Portas no host (todas configuráveis, ver `.env.example`): UI `WARDEN_WEB_PORT` (5180), API
 `WARDEN_API_PORT` (8010), Postgres `WARDEN_DB_PORT` (5434). A chave JWT é gerada num volume
 próprio na primeira subida e nunca sobrescrita; isso é conveniência de **dev**, em produção ela

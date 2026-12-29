@@ -34,7 +34,7 @@ from warden.models import AuditLog, IssuedToken, Task, User
 
 @pytest.fixture
 async def user(session: AsyncSession) -> User:
-    row = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="submitter")
+    row = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="user")
     session.add(row)
     await session.flush()
     return row
@@ -244,7 +244,7 @@ async def test_a_revocation_from_another_session_is_seen_immediately(
     for the wrong reason. Pinning it is what makes this test actually exercise the cache.
     """
     async with session_factory() as session_a:
-        user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="submitter")
+        user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="user")
         session_a.add(user)
         await session_a.flush()
         task = Task(user_id=user.id, spec="cross-session revoke", idempotency_key=str(uuid.uuid4()))
@@ -340,7 +340,7 @@ async def test_revoking_through_a_session_with_a_stale_copy_audits_the_revocatio
     state change already happened.
     """
     async with session_factory() as session_a:
-        user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="submitter")
+        user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="user")
         session_a.add(user)
         await session_a.flush()
         task = Task(user_id=user.id, spec="double revoke", idempotency_key=str(uuid.uuid4()))
@@ -390,7 +390,7 @@ async def test_two_sessions_revoking_at_once_audit_it_once(
     lock, re-checks `revoked_at IS NULL` once A commits, and changes nothing.
     """
     async with session_factory() as setup:
-        user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="submitter")
+        user = User(email=f"{uuid.uuid4()}@warden.test", password_hash="x", role="user")
         setup.add(user)
         await setup.flush()
         task = Task(user_id=user.id, spec="revoke race", idempotency_key=str(uuid.uuid4()))

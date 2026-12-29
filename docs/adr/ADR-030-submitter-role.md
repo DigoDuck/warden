@@ -57,3 +57,7 @@ o parâmetro ganharia o papel mais amplo.
   gere um token com um e-mail novo e `role=worker`.
 - Não existe ainda uma forma de gerenciar papéis (nem `/auth/login`). Quando existir, ela herda
   a regra: mudança de papel é uma ação explícita e auditada, nunca um efeito colateral.
+
+> **Atualização (ADR-039, dez/2026):** essa forma existe. `PATCH /users/{id}` muda o papel, só
+> para quem tem `users:manage`, grava audit com o valor antigo e o novo e revoga os tokens vivos
+> do usuário. Há um terceiro papel, `admin`, que a regra `write-source` aceita junto de `worker`.
