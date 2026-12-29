@@ -55,6 +55,19 @@ WARDEN_DAILY_SPEND_CAP_USD=2.00
 WARDEN_TASK_MAX_USD=1.00
 ```
 
+**Com outro modelo.** `WARDEN_PROVIDER=openai_compat` fala com a OpenAI ou com qualquer servidor do
+mesmo formato (Ollama, vLLM, OpenRouter). O preço é declarado por você, porque o teto de gasto
+depende dele; `0` quer dizer modelo local ([ADR-040](docs/adr/ADR-040-openai-compatible-provider.md)):
+
+```dotenv
+WARDEN_PROVIDER=openai_compat
+WARDEN_MODEL=qwen2.5-coder:7b
+# Ollama na sua máquina, visto de dentro do container do worker
+WARDEN_OPENAI_BASE_URL=http://host.docker.internal:11434/v1
+WARDEN_OPENAI_INPUT_USD_PER_MTOK=0
+WARDEN_OPENAI_OUTPUT_USD_PER_MTOK=0
+```
+
 O teto vale para as **últimas 24 horas** (janela deslizante), somando todas as tarefas. Atingido o
 teto, `POST /tasks` responde 429 e a UI avisa que a tarefa não foi criada; as tarefas que já
 estavam na fila esperam, e voltam a ser pegas quando a janela libera ou o teto sobe. Mudar o teto

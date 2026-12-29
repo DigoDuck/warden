@@ -13,12 +13,6 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI
 from pydantic import SecretStr
-from warden.providers.openai_compat import (
-    OPENAI_MAX_RETRIES,
-    OpenAICompatProvider,
-    to_chat_messages,
-    to_chat_tools,
-)
 
 from tests import fake_secrets
 from warden.config import Settings
@@ -35,6 +29,12 @@ from warden.providers.base import (
     UserMessage,
 )
 from warden.providers.factory import ProviderConfigError, build_provider_factory
+from warden.providers.openai_compat import (
+    OPENAI_MAX_RETRIES,
+    OpenAICompatProvider,
+    to_chat_messages,
+    to_chat_tools,
+)
 from warden.providers.pricing import ModelPrice, cost_usd
 
 LOCAL = "http://localhost:11434/v1"
@@ -338,6 +338,17 @@ def test_a_model_that_already_has_a_price_is_refused(model: str) -> None:
     with pytest.raises(ProviderConfigError, match="WARDEN_MODEL"):
         _build(warden_model=model)
     assert before == pricing.PRICES
+
+
+def test_the_provider_can_be_built_twice_in_one_process() -> None:
+    _build()
+    _build()
+
+
+def test_a_declared_price_cannot_change_within_a_process() -> None:
+    _build()
+    with pytest.raises(ProviderConfigError, match="WARDEN_MODEL"):
+        _build(warden_openai_input_usd_per_mtok=Decimal("1"))
 
 
 def test_the_declared_price_is_what_a_call_costs_cached_or_not() -> None:

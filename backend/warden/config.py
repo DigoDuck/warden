@@ -2,7 +2,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,9 +21,9 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://warden:warden@localhost:5434/warden"
 
     # Which provider every process that can spend money runs with (worker, demo, coding evals).
-    # "fake" is the default so that nothing spends unless someone writes WARDEN_PROVIDER=anthropic.
+    # "fake" is the default so that nothing spends unless someone names a real provider here.
     # The prefix is deliberate: a bare `PROVIDER` is already a Makefile variable.
-    warden_provider: Literal["fake", "anthropic"] = "fake"
+    warden_provider: Literal["fake", "anthropic", "openai_compat"] = "fake"
     # Default model of the real provider; same value as providers/anthropic.py::DEFAULT_MODEL.
     warden_model: str = "claude-opus-5-5"
     # Floor of the process logs (telemetry/logs.py). The libraries listed in QUIET_LIBRARIES
@@ -50,6 +50,28 @@ class Settings(BaseSettings):
     # environment variable. SecretStr so that a stray print or log line shows "**********".
     # Empty means the real provider refuses to start (providers/factory.py).
     anthropic_api_key: SecretStr = SecretStr("")
+
+    # The openai_compat provider (ADR-040). The base URL picks the server: OpenAI, or for example
+    # http://localhost:11434/v1 for Ollama. Only OpenAI itself requires the key.
+    warden_openai_base_url: str = "https://api.openai.com/v1"
+    openai_api_key: SecretStr = SecretStr("")
+    # What WARDEN_MODEL costs on that server, in US$ per million tokens. No default: any model
+    # can be behind the URL, and a guessed price would make the spend cap count the wrong
+    # money. 0 declares it free (a local model). NaN and Infinity are refused as in the cap.
+    warden_openai_input_usd_per_mtok: Decimal | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+    warden_openai_output_usd_per_mtok: Decimal | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+
+    @field_validator(
+        "warden_openai_input_usd_per_mtok", "warden_openai_output_usd_per_mtok", mode="before"
+    )
+    @classmethod
+    def _empty_is_not_declared(cls, value: object) -> object:
+        # Compose passes an unset variable as an empty string.
+        return None if value == "" else value
 
     # The private key never lives in the repository (see .gitignore's `.keys/` and `*.pem`).
     # Relative paths resolve against the repository root, not the process's cwd, in

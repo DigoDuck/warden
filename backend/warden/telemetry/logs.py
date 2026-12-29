@@ -27,6 +27,7 @@ from warden.identity import broker
 # Libraries whose DEBUG and INFO lines can carry whole request bodies or statements.
 QUIET_LIBRARIES: Final = (
     "anthropic",
+    "openai",
     "httpx",
     "httpx2",
     "httpcore",
