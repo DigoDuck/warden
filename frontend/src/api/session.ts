@@ -22,3 +22,11 @@ export function loginPath({ pathname, search }: { pathname: string; search: stri
   if (reason) params.set("reason", reason);
   return `/login?${params}`;
 }
+
+/** Open-redirect guard: `next` comes from the URL, so only a path on this origin is followed.
+ * Resolving it catches what a prefix test misses: browsers read `/\host` and `/<tab>/host`
+ * as `//host`. */
+export function safeNext(next: string | null): string {
+  if (!next?.startsWith("/")) return "/";
+  return new URL(next, window.location.origin).origin === window.location.origin ? next : "/";
+}
