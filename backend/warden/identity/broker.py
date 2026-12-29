@@ -248,6 +248,7 @@ def _configured_secrets(settings: Settings) -> list[str]:
     return [
         settings.github_token.get_secret_value(),
         settings.anthropic_api_key.get_secret_value(),
+        settings.openai_api_key.get_secret_value(),
     ]
 
 

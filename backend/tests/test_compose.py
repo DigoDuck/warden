@@ -21,6 +21,10 @@ WORKER_VARIABLES = (
     "WARDEN_MODEL",
     "WARDEN_TASK_MAX_USD",
     "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "WARDEN_OPENAI_BASE_URL",
+    "WARDEN_OPENAI_INPUT_USD_PER_MTOK",
+    "WARDEN_OPENAI_OUTPUT_USD_PER_MTOK",
     "GITHUB_TOKEN",
     "GITHUB_REPO",
     "GITHUB_API_URL",
@@ -55,7 +59,7 @@ def test_the_worker_gets_provider_settings_and_secrets_only_by_interpolation(
 def test_the_api_gets_the_cap_but_no_secret(services: dict[str, dict[str, object]]) -> None:
     env = _environment(services, "api")
     assert "WARDEN_DAILY_SPEND_CAP_USD" in env
-    for name in ("ANTHROPIC_API_KEY", "GITHUB_TOKEN", "WARDEN_PROVIDER"):
+    for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN", "WARDEN_PROVIDER"):
         assert name not in env, f"{name} must not reach the api"
 
 
@@ -103,6 +107,14 @@ def test_the_github_api_url_default_matches_the_settings_default(
     match = re.fullmatch(r"\$\{GITHUB_API_URL:-([^}]+)\}", value)
     assert match, f"GITHUB_API_URL needs a non-empty default, got {value!r}"
     assert match.group(1) == Settings.model_fields["github_api_url"].default
+
+
+def test_the_openai_base_url_default_matches_the_settings_default(
+    services: dict[str, dict[str, object]],
+) -> None:
+    value = _environment(services, "worker")["WARDEN_OPENAI_BASE_URL"]
+    default = Settings.model_fields["warden_openai_base_url"].default
+    assert value == f"${{WARDEN_OPENAI_BASE_URL:-{default}}}"
 
 
 def test_worker_and_api_do_not_buffer_stdout(services: dict[str, dict[str, object]]) -> None:

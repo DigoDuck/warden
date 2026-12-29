@@ -8,7 +8,7 @@ from typing import assert_never
 from warden.config import Settings
 from warden.providers.base import ModelProvider
 from warden.providers.fake import FakeProvider
-from warden.providers.pricing import PRICES
+from warden.providers.pricing import PRICES, ModelPrice, declare_price
 
 _NO_KEY = (
     "ANTHROPIC_API_KEY is not set. Put it in the .env file at the repository root, or use the "
@@ -71,5 +71,47 @@ def build_provider_factory(
             client = AsyncAnthropic(api_key=key, max_retries=ANTHROPIC_MAX_RETRIES)
             provider = AnthropicProvider(client, model=settings.warden_model)
             return lambda: provider
+        case "openai_compat":
+            from openai import AsyncOpenAI
+
+            from warden.providers.openai_compat import (
+                OPENAI_BASE_URL,
+                OPENAI_MAX_RETRIES,
+                OpenAICompatProvider,
+            )
+
+            key = settings.openai_api_key.get_secret_value().strip()
+            base_url = settings.warden_openai_base_url.rstrip("/")
+            if not key and base_url == OPENAI_BASE_URL:
+                raise ProviderConfigError(
+                    "OPENAI_API_KEY is not set. Put it in the .env file at the repository root, "
+                    "or point WARDEN_OPENAI_BASE_URL at a server that needs no key."
+                )
+            input_price = settings.warden_openai_input_usd_per_mtok
+            output_price = settings.warden_openai_output_usd_per_mtok
+            if input_price is None or output_price is None:
+                raise ProviderConfigError(
+                    f"no price for WARDEN_MODEL={settings.warden_model!r}: set "
+                    "WARDEN_OPENAI_INPUT_USD_PER_MTOK and WARDEN_OPENAI_OUTPUT_USD_PER_MTOK "
+                    "(0 for a local model), or the spend cap cannot count its calls"
+                )
+            try:
+                # Cached input at the full input price: the discount varies by server, and
+                # counting too much is the safe side of a spend cap.
+                declare_price(
+                    settings.warden_model, ModelPrice(input_price, output_price, input_price)
+                )
+            except ValueError as exc:
+                # Most likely the default model, left there when only the provider was changed.
+                raise ProviderConfigError(
+                    f"WARDEN_MODEL={settings.warden_model!r} already has another price; name a "
+                    "model that the server at WARDEN_OPENAI_BASE_URL has"
+                ) from exc
+            # The SDK refuses to be built without a key; servers that need none ignore it.
+            chat_client = AsyncOpenAI(
+                api_key=key or "not-needed", base_url=base_url, max_retries=OPENAI_MAX_RETRIES
+            )
+            chat = OpenAICompatProvider(chat_client, model=settings.warden_model)
+            return lambda: chat
         case _:
             assert_never(settings.warden_provider)

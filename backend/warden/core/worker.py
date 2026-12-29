@@ -751,7 +751,7 @@ async def main() -> int:  # pragma: no cover - process entry point
         with contextlib.suppress(AttributeError, NotImplementedError):
             loop.add_signal_handler(getattr(signal, signame), worker.stop)
 
-    model = {"model": settings.warden_model} if settings.warden_provider == "anthropic" else {}
+    model = {"model": settings.warden_model} if settings.warden_provider != "fake" else {}
     log.info(
         "worker.started",
         provider=settings.warden_provider,

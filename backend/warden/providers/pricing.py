@@ -53,6 +53,14 @@ PRICES: dict[str, ModelPrice] = {
 }
 
 
+def declare_price(model: str, price: ModelPrice) -> None:
+    """Price a model that is not in the table, for this process (ADR-040). Never replaces a
+    row: the table's prices are the ones published numbers were computed with."""
+    if model in PRICES and PRICES[model] != price:
+        raise ValueError(f"model {model!r} already has a price")
+    PRICES[model] = price
+
+
 class UnknownModelError(LookupError):
     """Raised instead of returning zero for a model that has no price.
 

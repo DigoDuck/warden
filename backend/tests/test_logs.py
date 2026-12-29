@@ -190,7 +190,7 @@ def test_shaped_secrets_are_redacted_everywhere_in_the_event(
     assert redacted == 7
 
 
-@pytest.mark.parametrize("variable", ["GITHUB_TOKEN", "ANTHROPIC_API_KEY"])
+@pytest.mark.parametrize("variable", ["GITHUB_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
 def test_a_configured_secret_is_redacted_by_value(
     json_logs: JsonLogs, monkeypatch: pytest.MonkeyPatch, variable: str
 ) -> None:
