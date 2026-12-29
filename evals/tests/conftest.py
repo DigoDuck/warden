@@ -19,6 +19,7 @@ def pytest_configure(config):
     os.environ["WARDEN_PROVIDER"] = "fake"
     os.environ["ANTHROPIC_API_KEY"] = ""
     os.environ["OPENAI_API_KEY"] = ""
+    os.environ["WARDEN_FALLBACK_PROVIDER"] = ""
     os.environ["WARDEN_DAILY_SPEND_CAP_USD"] = "1000000"
     os.environ["WARDEN_TASK_MAX_USD"] = "1.00"
     get_settings.cache_clear()
