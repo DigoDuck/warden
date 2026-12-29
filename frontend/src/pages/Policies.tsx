@@ -1,8 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CircleAlert, Crosshair } from "lucide-react";
 import { type FormEvent, useId, useRef, useState } from "react";
-import { ApiError, apiFetch } from "../api/client";
-import type { Decision, HTTPValidationError, PolicyOut, PolicySimulateIn } from "../api/types";
+import { ApiError, apiFetch, fieldErrors, missingScope } from "../api/client";
+import type { Decision, PolicyOut, PolicySimulateIn } from "../api/types";
 import { EffectBadge } from "../components/EffectBadge";
 import {
   Button,
@@ -92,18 +92,6 @@ function Rules({ rules, matched }: { rules: Rule[]; matched: string[] }) {
       </TBody>
     </Table>
   );
-}
-
-/** FastAPI's 422 body, grouped by the form field each error is about. */
-function fieldErrors(error: unknown): Record<string, string> {
-  const errors: Record<string, string> = {};
-  if (!(error instanceof ApiError) || error.status !== 422) return errors;
-  for (const { loc, msg } of (error.body as HTTPValidationError | null)?.detail ?? []) {
-    const [, field, key] = loc.map(String);
-    const text = key === undefined ? msg : `${key}: ${msg}`;
-    errors[field] = errors[field] ? `${errors[field]}. ${text}` : text;
-  }
-  return errors;
 }
 
 function Result({ decision }: { decision: Decision }) {
@@ -313,7 +301,7 @@ export function Policies() {
       {query.isError &&
         !policy &&
         (status === 403 ? (
-          <ForbiddenState scope="policies:read" />
+          <ForbiddenState scope={missingScope(query.error) ?? "policies:read"} />
         ) : (
           <ErrorState message="Could not load the policy." status={status} onRetry={() => query.refetch()} />
         ))}

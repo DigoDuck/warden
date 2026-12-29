@@ -1,4 +1,5 @@
 import { getToken } from "./token";
+import type { HTTPValidationError } from "./types";
 
 /** A non-2xx response, typed instead of leaving callers to inspect `Response` by hand. */
 export class ApiError extends Error {
@@ -16,7 +17,7 @@ export class ApiError extends Error {
 type UnauthorizedHandler = () => void;
 
 // Module-level instead of React context: the router lives above every page that calls
-// apiFetch, so the handler is registered once from App.tsx (useNavigate to /settings)
+// apiFetch, so the handler is registered from one place (components/SessionGuard.tsx)
 // and every call site below stays free of a Router dependency, which keeps this file
 // testable with fetch alone.
 let unauthorizedHandler: UnauthorizedHandler = () => {};
@@ -68,4 +69,23 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
     return undefined as T;
   }
   return (await response.json()) as T;
+}
+
+/** The API's 403 names the scope the route wants: `missing scope: users:manage`. */
+export function missingScope(error: unknown): string | undefined {
+  if (!(error instanceof ApiError) || error.status !== 403) return undefined;
+  const detail = (error.body as { detail?: unknown } | null)?.detail;
+  return typeof detail === "string" ? /^missing scope: (\S+)$/.exec(detail)?.[1] : undefined;
+}
+
+/** FastAPI's 422 body, grouped by the form field each error is about. */
+export function fieldErrors(error: unknown): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (!(error instanceof ApiError) || error.status !== 422) return errors;
+  for (const { loc, msg } of (error.body as HTTPValidationError | null)?.detail ?? []) {
+    const [, field, key] = loc.map(String);
+    const text = key === undefined ? msg : `${key}: ${msg}`;
+    errors[field] = errors[field] ? `${errors[field]}. ${text}` : text;
+  }
+  return errors;
 }

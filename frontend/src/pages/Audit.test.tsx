@@ -168,6 +168,12 @@ describe("Audit", () => {
     expect(screen.getByText("audit:read")).toBeInTheDocument();
   });
 
+  it("names the scope the 403 body asks for", async () => {
+    vi.mocked(fetch).mockResolvedValue(reply({ detail: "missing scope: other:scope" }, 403));
+    renderAudit();
+    expect(await screen.findByText("other:scope")).toBeInTheDocument();
+  });
+
   function mockVerify(result: () => Promise<Response>) {
     vi.mocked(fetch).mockImplementation(async (url) =>
       String(url).endsWith("/audit/verify") ? result() : page([entry(5)]),

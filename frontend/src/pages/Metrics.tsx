@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ApiError, apiFetch } from "../api/client";
+import { ApiError, apiFetch, missingScope } from "../api/client";
 import type { MetricsSummaryOut } from "../api/types";
 import { StatusBadge } from "../components/StatusBadge";
 import {
@@ -157,8 +157,8 @@ export function Metrics() {
 
       {query.isError &&
         (status === 403 ? (
-          // The route requires tasks:read (routes_metrics.py); the 403 body does not name it.
-          <ForbiddenState scope="tasks:read" />
+          // The fallback is the scope the route requires (routes_metrics.py).
+          <ForbiddenState scope={missingScope(query.error) ?? "tasks:read"} />
         ) : (
           <ErrorState message="Could not load metrics." status={status} onRetry={() => query.refetch()} />
         ))}

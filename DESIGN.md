@@ -140,8 +140,8 @@ Séries categóricas, nesta ordem, todas acima de 3:1 sobre `--surface`:
   44px de app mobile.
 - **Largura por tipo de tela.** Telas de tabela (Tasks, Approvals, Audit, Policies, Metrics)
   usam a largura toda da área de conteúdo: tabela estreita em monitor largo era a principal
-  fonte de espaço vazio. Telas de leitura e formulário (New task, Settings, Sign in) limitam a
-  coluna a 720px. Texto corrido limitado a ~72 caracteres em qualquer tela.
+  fonte de espaço vazio. Telas de leitura e formulário (New task) limitam a
+  coluna a 720px; Sign in, que tem dois campos, a 400px. Texto corrido limitado a ~72 caracteres em qualquer tela.
 
 ## Hierarquia de conteúdo
 

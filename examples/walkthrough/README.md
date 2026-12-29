@@ -24,10 +24,12 @@ uv run --directory backend python -m warden.core.worker --script ../examples/wal
 O worker roda o FakeProvider com `resume_aware`, então a tarefa retomada depois da aprovação
 continua o roteiro do passo 4 em vez de recomeçar.
 
-Token (escopos de tarefa e de aprovação), colado na tela Configurações:
+A policy deste roteiro só libera a escrita para o papel `worker`. Crie o primeiro admin (pede a
+senha), entre na tela **Sign in**, crie um usuário `worker` em **Users**, saia (**Sign out**) e
+entre com ele (ADR-039):
 
 ```bash
-make user-token email=voce@exemplo.com scopes="tasks:write tasks:read approvals:read approvals:decide audit:read"
+make admin email=voce@exemplo.com
 ```
 
 ## O que conferir

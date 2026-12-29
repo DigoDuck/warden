@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import viteConfig from "../../vite.config";
-import { apiFetch, ApiError, onUnauthorized } from "./client";
+import { apiFetch, ApiError, missingScope, onUnauthorized } from "./client";
 import { clearToken, setToken } from "./token";
 
 // The client wrapper's whole job (frontend/README.md): attach the bearer token from
@@ -97,5 +97,21 @@ describe("apiFetch", () => {
 
     await expect(apiFetch("/tasks")).rejects.toBeInstanceOf(ApiError);
     expect(handler).toHaveBeenCalledOnce();
+  });
+});
+
+describe("missingScope", () => {
+  it("names the scope a 403 asks for", () => {
+    expect(missingScope(new ApiError(403, { detail: "missing scope: users:manage" }))).toBe("users:manage");
+  });
+
+  it.each([
+    new ApiError(403, { detail: "only user tokens are accepted here" }),
+    new ApiError(403, {}),
+    new ApiError(403, null),
+    new ApiError(500, { detail: "missing scope: x" }),
+    new TypeError("network"),
+  ])("is undefined when the error does not name one", (error) => {
+    expect(missingScope(error)).toBeUndefined();
   });
 });
