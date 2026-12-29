@@ -64,8 +64,9 @@ function Alert({ children }: { children: string }) {
   );
 }
 
-function Status({ user }: { user: UserOut }) {
-  const locked = user.locked_until !== null && Date.parse(user.locked_until) > Date.now();
+/** `now` is when the list was fetched: a render must not read the clock. */
+function Status({ user, now }: { user: UserOut; now: number }) {
+  const locked = user.locked_until !== null && Date.parse(user.locked_until) > now;
   const [Icon, tone, text] = user.disabled_at
     ? [Ban, "text-fg-muted", "Disabled"]
     : locked
@@ -349,7 +350,7 @@ export function Users() {
                   </select>
                 </Td>
                 <Td>
-                  <Status user={user} />
+                  <Status user={user} now={query.dataUpdatedAt} />
                 </Td>
                 <Td>{formatDateTime(user.created_at)}</Td>
                 <Td>
