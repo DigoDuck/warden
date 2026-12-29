@@ -30,10 +30,10 @@ function renderTasks(initialEntries: string[] = ["/"]) {
         <Routes>
           <Route path="/" element={<Tasks />} />
           <Route
-            path="/tarefas/:id"
+            path="/tasks/:id"
             element={<h1>Tarefa aberta</h1>}
           />
-          <Route path="/tarefas/nova" element={<h1>Nova tarefa</h1>} />
+          <Route path="/tasks/new" element={<h1>Nova tarefa</h1>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -61,7 +61,7 @@ describe("Tasks", () => {
     expect(await screen.findByText(/nenhuma tarefa ainda/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /submeter tarefa/i })).toHaveAttribute(
       "href",
-      "/tarefas/nova",
+      "/tasks/new",
     );
   });
 
@@ -84,10 +84,10 @@ describe("Tasks", () => {
     renderTasks();
 
     const row = await screen.findByRole("row", { name: /faz algo importante/i });
-    expect(within(row).getByText("Falhou")).toBeInTheDocument();
+    expect(within(row).getByText("Failed")).toBeInTheDocument();
     expect(within(row).getByRole("link")).toHaveAttribute(
       "href",
-      "/tarefas/11111111-1111-1111-1111-111111111111",
+      "/tasks/11111111-1111-1111-1111-111111111111",
     );
   });
 

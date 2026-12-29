@@ -16,7 +16,7 @@ export class ApiError extends Error {
 type UnauthorizedHandler = () => void;
 
 // Module-level instead of React context: the router lives above every page that calls
-// apiFetch, so the handler is registered once from App.tsx (useNavigate to /configuracoes)
+// apiFetch, so the handler is registered once from App.tsx (useNavigate to /settings)
 // and every call site below stays free of a Router dependency, which keeps this file
 // testable with fetch alone.
 let unauthorizedHandler: UnauthorizedHandler = () => {};

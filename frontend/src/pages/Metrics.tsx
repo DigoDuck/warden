@@ -1,50 +1,39 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ChangeEvent, type ReactNode, useState } from "react";
+import { useState } from "react";
 import { ApiError, apiFetch } from "../api/client";
 import type { MetricsSummaryOut } from "../api/types";
 import { StatusBadge } from "../components/StatusBadge";
+import {
+  EmptyState,
+  ErrorState,
+  ForbiddenState,
+  FormField,
+  PageHeader,
+  StatTile,
+  Table,
+  TableSkeleton,
+  TBody,
+  Td,
+  Th,
+  THead,
+  Tr,
+} from "../components/ui";
+import { formatNumber, formatSeconds, formatUsd } from "../lib/format";
 
-const SKELETON_ROWS = 6;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // "all" sends no `from`. Periods are by when a task FINISHED (routes_metrics.py), so
-// "últimos 7 dias" means tasks that ended in the last seven days, not tasks created then.
+// "last 7 days" means tasks that ended in the last seven days, not tasks created then.
 const PERIODS = [
-  { value: "7d", label: "Últimos 7 dias", days: 7 },
-  { value: "30d", label: "Últimos 30 dias", days: 30 },
-  { value: "all", label: "Todo o período", days: null },
+  { value: "7d", label: "Last 7 days", days: 7 },
+  { value: "30d", label: "Last 30 days", days: 30 },
+  { value: "all", label: "All time", days: null },
 ] as const;
 
 type Period = (typeof PERIODS)[number]["value"];
 
-const NO_DATA = "—";
-
-function number(value: number, fractionDigits: number): string {
-  return value.toLocaleString("pt-BR", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: fractionDigits,
-  });
-}
-
 function percent(value: number | null): string {
-  return value === null ? NO_DATA : `${number(value * 100, 1)}%`;
-}
-
-function count(value: number | null, fractionDigits = 1): string {
-  return value === null ? NO_DATA : number(value, fractionDigits);
-}
-
-// Money arrives as a string (Decimal): parsed only to be shown, never summed here.
-function usd(value: string | null): string {
-  if (value === null) return NO_DATA;
-  return `US$ ${Number(value).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
-}
-
-function duration(seconds: number | null): string {
-  if (seconds === null) return NO_DATA;
-  if (seconds < 60) return `${number(seconds, 1)} s`;
-  const total = Math.round(seconds);
-  return `${Math.floor(total / 60)} min ${total % 60} s`;
+  return value === null ? "—" : `${formatNumber(value * 100, 1)}%`;
 }
 
 interface Indicator {
@@ -55,108 +44,78 @@ interface Indicator {
 
 function indicators(s: MetricsSummaryOut): Indicator[] {
   return [
-    { label: "Taxa de sucesso", value: percent(s.success_rate), how: "concluídas ÷ tarefas encerradas" },
-    { label: "Custo por tarefa", value: usd(s.cost_per_task), how: "custo total ÷ tarefas encerradas" },
+    { label: "Cost per task", value: formatUsd(s.cost_per_task), how: "total cost ÷ finished tasks" },
+    { label: "Input tokens per task", value: formatNumber(s.tokens_in_per_task, 0), how: "mean" },
+    { label: "Output tokens per task", value: formatNumber(s.tokens_out_per_task, 0), how: "mean" },
+    { label: "Latency p50", value: formatSeconds(s.latency_p50_s), how: "task start to finish, nearest rank" },
+    { label: "Latency p95", value: formatSeconds(s.latency_p95_s), how: "task start to finish, nearest rank" },
+    { label: "Iterations per task", value: formatNumber(s.avg_iterations, 1), how: "mean of iteration.started" },
+    { label: "Tool calls per task", value: formatNumber(s.tool_calls_per_task, 1), how: "mean, finish excluded" },
+    { label: "Tool failure rate", value: percent(s.tool_failure_rate), how: "allowed calls that errored ÷ allowed" },
     {
-      label: "Custo por sucesso",
-      value: usd(s.cost_per_success),
-      how: "custo total (falhas incluídas) ÷ concluídas",
+      label: "Interventions per task",
+      value: formatNumber(s.interventions_per_task),
+      how: "approvals requested, mean",
     },
-    { label: "Custo total", value: usd(s.cost_total), how: "todas as chamadas ao modelo, inclusive revisor" },
-    { label: "Tokens de entrada por tarefa", value: count(s.tokens_in_per_task, 0), how: "média" },
-    { label: "Tokens de saída por tarefa", value: count(s.tokens_out_per_task, 0), how: "média" },
-    { label: "Latência p50", value: duration(s.latency_p50_s), how: "início até fim da tarefa, posto mais próximo" },
-    { label: "Latência p95", value: duration(s.latency_p95_s), how: "início até fim da tarefa, posto mais próximo" },
-    { label: "Iterações por tarefa", value: count(s.avg_iterations), how: "média de iteration.started" },
-    { label: "Chamadas de tool por tarefa", value: count(s.tool_calls_per_task), how: "média, sem o finish" },
-    {
-      label: "Taxa de falha de tool",
-      value: percent(s.tool_failure_rate),
-      how: "chamadas permitidas que erraram ÷ permitidas",
-    },
-    { label: "Intervenções por tarefa", value: count(s.interventions_per_task, 2), how: "aprovações pedidas, média" },
-    {
-      label: "Taxa de negação",
-      value: percent(s.deny_rate),
-      how: "decisões de policy negadas ÷ todas as decisões",
-    },
+    { label: "Deny rate", value: percent(s.deny_rate), how: "denied policy decisions ÷ all decisions" },
   ];
 }
 
-const TABLE_HEAD = "h-10 border-b border-border-subtle bg-surface-raised text-fg-muted";
-
-function Skeleton(): ReactNode {
-  return (
-    <div className="mt-4" aria-live="polite">
-      <p>Carregando métricas…</p>
-      <div className="flex flex-col gap-1" aria-hidden="true">
-        {Array.from({ length: SKELETON_ROWS }, (_, i) => (
-          <div key={i} className="h-10 rounded-md bg-surface" />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Summary({ data }: { data: MetricsSummaryOut }): ReactNode {
+function Summary({ data }: { data: MetricsSummaryOut }) {
   return (
     <>
-      <p className="mt-4 text-fg-muted">
-        <span className="tabular-nums">{data.tasks}</span> tarefas encerradas no período.
-        Tarefas ainda em andamento não entram na conta.
-      </p>
-
-      {/* DESIGN.md: never a horizontal page scroll; a wide table scrolls in its own box. */}
-      <div className="mt-4 overflow-x-auto">
-        <table className="w-full text-left text-sm [&_td]:px-3 [&_th]:px-3">
-          <caption className="sr-only">Indicadores do período</caption>
-          <thead>
-            <tr className={TABLE_HEAD}>
-              <th scope="col">Indicador</th>
-              <th scope="col" className="text-right">
-                Valor
-              </th>
-              <th scope="col">Como é calculado</th>
-            </tr>
-          </thead>
-          <tbody>
-            {indicators(data).map((row) => (
-              <tr key={row.label} className="h-10 border-b border-border-subtle hover:bg-surface-raised">
-                <th scope="row" className="font-normal">
-                  {row.label}
-                </th>
-                <td className="text-right font-semibold tabular-nums">{row.value}</td>
-                <td className="text-fg-muted">{row.how}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatTile label="Finished tasks" value={formatNumber(data.tasks)} hint="running tasks are not counted" />
+        <StatTile label="Success rate" value={percent(data.success_rate)} hint="succeeded ÷ finished" />
+        <StatTile label="Total cost" value={formatUsd(data.cost_total)} hint="every model call, reviewer included" />
+        <StatTile
+          label="Cost per success"
+          value={formatUsd(data.cost_per_success)}
+          hint="total cost, failures included ÷ succeeded"
+        />
       </div>
 
-      <h2 className="mt-8">Tarefas por status</h2>
-      <div className="mt-2 max-w-md overflow-x-auto">
-        <table className="w-full text-left text-sm [&_td]:px-3 [&_th]:px-3">
-          <caption className="sr-only">Tarefas encerradas por status</caption>
-          <thead>
-            <tr className={TABLE_HEAD}>
-              <th scope="col">Status</th>
-              <th scope="col" className="text-right">
-                Tarefas
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {Object.entries(data.by_status).map(([status, n]) => (
-              <tr key={status} className="h-10 border-b border-border-subtle hover:bg-surface-raised">
-                <td>
-                  <StatusBadge status={status} />
-                </td>
-                <td className="text-right tabular-nums">{n}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <h2 className="mt-8 mb-2">Indicators</h2>
+      <Table aria-label="Indicators for the period">
+        <THead>
+          <Tr>
+            <Th>Indicator</Th>
+            <Th align="right">Value</Th>
+            <Th>How it is computed</Th>
+          </Tr>
+        </THead>
+        <TBody>
+          {indicators(data).map((row) => (
+            <Tr key={row.label}>
+              <Th scope="row">{row.label}</Th>
+              <Td align="right">{row.value}</Td>
+              <Td>
+                <span className="text-fg-muted">{row.how}</span>
+              </Td>
+            </Tr>
+          ))}
+        </TBody>
+      </Table>
+
+      <h2 className="mt-8 mb-2">Tasks by status</h2>
+      <Table aria-label="Finished tasks by status">
+        <THead>
+          <Tr>
+            <Th>Status</Th>
+            <Th align="right">Tasks</Th>
+          </Tr>
+        </THead>
+        <TBody>
+          {Object.entries(data.by_status).map(([status, n]) => (
+            <Tr key={status}>
+              <Td>
+                <StatusBadge status={status} />
+              </Td>
+              <Td align="right">{formatNumber(n)}</Td>
+            </Tr>
+          ))}
+        </TBody>
+      </Table>
     </>
   );
 }
@@ -168,52 +127,47 @@ export function Metrics() {
     queryKey: ["metrics", "summary", period],
     queryFn: () => {
       const days = PERIODS.find((p) => p.value === period)?.days;
-      // Computed at request time: a refetch of "últimos 7 dias" slides the window forward.
+      // Computed at request time: a refetch of "last 7 days" slides the window forward.
       const qs = days ? `?from=${encodeURIComponent(new Date(Date.now() - days * DAY_MS).toISOString())}` : "";
       return apiFetch<MetricsSummaryOut>(`/metrics/summary${qs}`);
     },
   });
 
+  const status = query.error instanceof ApiError ? query.error.status : undefined;
+
   return (
     <div>
-      <h1>Métricas</h1>
+      <PageHeader title="Metrics" description="Outcomes and cost of finished tasks." />
 
-      <div className="mt-4 flex items-center gap-3">
-        <label htmlFor="period" className="text-sm text-fg-muted">
-          Período
-        </label>
-        <select
-          id="period"
-          value={period}
-          onChange={(e: ChangeEvent<HTMLSelectElement>) => setPeriod(e.target.value as Period)}
-        >
-          {PERIODS.map((p) => (
-            <option key={p.value} value={p.value}>
-              {p.label}
-            </option>
-          ))}
-        </select>
+      <div className="mb-4 w-48">
+        <FormField label="Period">
+          {(control) => (
+            <select {...control} value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
+              {PERIODS.map((p) => (
+                <option key={p.value} value={p.value}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          )}
+        </FormField>
       </div>
 
-      {query.isLoading && <Skeleton />}
+      {query.isLoading && <TableSkeleton rows={6} cols={3} />}
 
-      {query.isError && (
-        <div className="mt-4" role="alert">
-          <p>
-            Falha ao carregar as métricas.{" "}
-            {query.error instanceof ApiError ? `(${query.error.status})` : ""}
-          </p>
-          <button type="button" className="border-border-control" onClick={() => query.refetch()}>
-            Tentar de novo
-          </button>
-        </div>
-      )}
+      {query.isError &&
+        (status === 403 ? (
+          // The route requires tasks:read (routes_metrics.py); the 403 body does not name it.
+          <ForbiddenState scope="tasks:read" />
+        ) : (
+          <ErrorState message="Could not load metrics." status={status} onRetry={() => query.refetch()} />
+        ))}
 
       {query.data && query.data.tasks === 0 && (
-        <p className="mt-4">
-          Nenhuma tarefa concluída neste período. Escolha um período maior ou aguarde uma tarefa
-          terminar.
-        </p>
+        <EmptyState
+          title="No finished tasks in this period."
+          description="Pick a longer period or wait for a task to finish."
+        />
       )}
 
       {query.data && query.data.tasks > 0 && <Summary data={query.data} />}

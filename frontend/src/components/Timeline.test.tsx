@@ -30,7 +30,7 @@ describe("Timeline", () => {
         ]}
       />,
     );
-    expect(screen.getByText("Negado")).toBeInTheDocument();
+    expect(screen.getByText("Denied")).toBeInTheDocument();
     const rule = screen.getByText("no-network");
     expect(rule).toBeInTheDocument();
     expect(rule.className).toContain("font-mono");
@@ -42,7 +42,7 @@ describe("Timeline", () => {
         events={[event({ type: "policy.decided", payload: { tool: "read_file", effect: "allow", matched_rules: [] } })]}
       />,
     );
-    expect(screen.getByText("Permitido")).toBeInTheDocument();
+    expect(screen.getByText("Allowed")).toBeInTheDocument();
   });
 
   it("renders tool.requested and tool.executed readably", () => {
@@ -70,6 +70,6 @@ describe("Timeline", () => {
     );
     expect(screen.getByText(/aguardando aprovação/i)).toBeInTheDocument();
     expect(screen.getByText(/aprovação concedida/i)).toBeInTheDocument();
-    expect(screen.getByText("Concluída")).toBeInTheDocument();
+    expect(screen.getByText("Succeeded")).toBeInTheDocument();
   });
 });

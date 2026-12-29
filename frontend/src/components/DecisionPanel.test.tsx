@@ -34,18 +34,18 @@ describe("DecisionPanel", () => {
 
     const summary = screen.getByRole("region", { name: /relato do agente/i });
     expect(within(summary).getByText("corrigi o bug, tudo perfeito")).toBeInTheDocument();
-    expect(within(summary).getByText("Gerado")).toBeInTheDocument();
+    expect(within(summary).getByText("Generated")).toBeInTheDocument();
   });
 
   it("labels the verdict Gerado too: a reviewer is a model, not a check", () => {
     render(<DecisionPanel task={task({ verdict: VERDICT })} />);
 
     const verdict = screen.getByRole("region", { name: /veredito do revisor/i });
-    expect(within(verdict).getByText("Gerado · revisor independente")).toBeInTheDocument();
+    expect(within(verdict).getByText("Generated · revisor independente")).toBeInTheDocument();
     expect(within(verdict).getByText("Aprovado")).toBeInTheDocument();
-    expect(within(verdict).queryByText("Verificado")).not.toBeInTheDocument();
+    expect(within(verdict).queryByText("Verified")).not.toBeInTheDocument();
     // And nothing on this tab claims to be verified: that word is for evidence only.
-    expect(screen.queryByText("Verificado")).not.toBeInTheDocument();
+    expect(screen.queryByText("Verified")).not.toBeInTheDocument();
   });
 
   it("lists the findings of a rejecting verdict", () => {
@@ -98,7 +98,7 @@ describe("DecisionPanel", () => {
     render(<DecisionPanel task={task({ status: "FAILED", verdict: VERDICT })} />);
 
     const decision = screen.getByRole("region", { name: /decisão do control plane/i });
-    expect(within(decision).getByText("Falhou")).toBeInTheDocument();
+    expect(within(decision).getByText("Failed")).toBeInTheDocument();
   });
 
   it("has an empty state for a task that has not finished or been reviewed", () => {

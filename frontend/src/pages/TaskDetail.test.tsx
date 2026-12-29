@@ -58,7 +58,7 @@ function renderAt(path: string) {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/tarefas/:id" element={<TaskDetail />} />
+          <Route path="/tasks/:id" element={<TaskDetail />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -76,18 +76,18 @@ describe("TaskDetail", () => {
 
   it("shows a loading state, then the task's status and cost", async () => {
     routeFetch({ [`/tasks/${TASK_ID}`]: [task()] });
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
 
     expect(screen.getByText(/carregando tarefa/i)).toBeInTheDocument();
-    expect(await screen.findByText("Executando")).toBeInTheDocument();
+    expect(await screen.findByText("Running")).toBeInTheDocument();
     expect(screen.getByText(/0\.120000/)).toBeInTheDocument();
   });
 
   it("links to the task's trace in Jaeger when it has one", async () => {
     const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
     routeFetch({ [`/tasks/${TASK_ID}`]: [task({ trace_id: traceId })] });
-    renderAt(`/tarefas/${TASK_ID}`);
-    await screen.findByText("Executando");
+    renderAt(`/tasks/${TASK_ID}`);
+    await screen.findByText("Running");
 
     const link = screen.getByRole("link", { name: "Trace" });
     expect(link).toHaveAttribute("href", `http://localhost:16686/trace/${traceId}`);
@@ -98,22 +98,22 @@ describe("TaskDetail", () => {
 
   it("shows no trace link when the task has no trace", async () => {
     routeFetch({ [`/tasks/${TASK_ID}`]: [task({ trace_id: null })] });
-    renderAt(`/tarefas/${TASK_ID}`);
-    await screen.findByText("Executando");
+    renderAt(`/tasks/${TASK_ID}`);
+    await screen.findByText("Running");
 
     expect(screen.queryByRole("link", { name: "Trace" })).not.toBeInTheDocument();
   });
 
   it("shows a not-found message for a missing task", async () => {
     routeFetch({});
-    renderAt(`/tarefas/${TASK_ID}`);
+    renderAt(`/tasks/${TASK_ID}`);
     expect(await screen.findByText("Tarefa não encontrada.")).toBeInTheDocument();
   });
 
   it("defaults to the Execução tab so live events are visible without clicking", async () => {
     routeFetch({ [`/tasks/${TASK_ID}`]: [task()] });
-    renderAt(`/tarefas/${TASK_ID}`);
-    await screen.findByText("Executando");
+    renderAt(`/tasks/${TASK_ID}`);
+    await screen.findByText("Running");
 
     expect(screen.getByRole("tab", { name: "Execução" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText(/nenhum evento ainda/i)).toBeInTheDocument();
@@ -121,8 +121,8 @@ describe("TaskDetail", () => {
 
   it("shows the spec tab's content once clicked", async () => {
     routeFetch({ [`/tasks/${TASK_ID}`]: [task()] });
-    renderAt(`/tarefas/${TASK_ID}`);
-    await screen.findByText("Executando");
+    renderAt(`/tasks/${TASK_ID}`);
+    await screen.findByText("Running");
 
     await userEvent.click(screen.getByRole("tab", { name: "Spec" }));
     expect(await screen.findByText("faz algo importante")).toBeInTheDocument();
@@ -152,8 +152,8 @@ describe("TaskDetail", () => {
       return new Response(JSON.stringify({ detail: "not found" }), { status: 404 });
     });
 
-    renderAt(`/tarefas/${TASK_ID}`);
-    await screen.findByText("Executando");
+    renderAt(`/tasks/${TASK_ID}`);
+    await screen.findByText("Running");
     expect(await screen.findByText("Cancelamento solicitado.")).toBeInTheDocument();
     expect(streamCalls).toBe(1);
 
@@ -179,8 +179,8 @@ describe("TaskDetail", () => {
       return new Response(JSON.stringify({ detail: "not found" }), { status: 404 });
     });
 
-    renderAt(`/tarefas/${TASK_ID}`);
-    await screen.findByText("Executando");
+    renderAt(`/tasks/${TASK_ID}`);
+    await screen.findByText("Running");
 
     expect(await screen.findByRole("button", { name: /tentar de novo/i })).toBeInTheDocument();
   });
@@ -188,8 +188,8 @@ describe("TaskDetail", () => {
   it("does not cancel when the confirmation dialog is declined", async () => {
     routeFetch({ [`/tasks/${TASK_ID}`]: [task()] });
     vi.spyOn(window, "confirm").mockReturnValue(false);
-    renderAt(`/tarefas/${TASK_ID}`);
-    await screen.findByText("Executando");
+    renderAt(`/tasks/${TASK_ID}`);
+    await screen.findByText("Running");
 
     await userEvent.click(screen.getByRole("button", { name: /cancelar tarefa/i }));
 
@@ -203,8 +203,8 @@ describe("TaskDetail", () => {
       [`/tasks/${TASK_ID}/cancel`]: [task({ status: "RUNNING" })],
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    renderAt(`/tarefas/${TASK_ID}`);
-    await screen.findByText("Executando");
+    renderAt(`/tasks/${TASK_ID}`);
+    await screen.findByText("Running");
 
     await userEvent.click(screen.getByRole("button", { name: /cancelar tarefa/i }));
 
@@ -232,14 +232,14 @@ describe("TaskDetail", () => {
         }),
       ],
     });
-    renderAt(`/tarefas/${TASK_ID}`);
-    await screen.findByText("Falhou");
+    renderAt(`/tasks/${TASK_ID}`);
+    await screen.findByText("Failed");
 
     await userEvent.click(screen.getByRole("tab", { name: "Decisão" }));
 
     expect(await screen.findByText("corrigi o bug")).toBeInTheDocument();
-    expect(screen.getByText("Gerado")).toBeInTheDocument();
-    expect(screen.getByText("Gerado · revisor independente")).toBeInTheDocument();
+    expect(screen.getByText("Generated")).toBeInTheDocument();
+    expect(screen.getByText("Generated · revisor independente")).toBeInTheDocument();
     expect(screen.getByText("Reprovado")).toBeInTheDocument();
     expect(screen.getByText("ruff falhou")).toBeInTheDocument();
   });
@@ -271,13 +271,13 @@ describe("TaskDetail", () => {
         },
       ],
     });
-    renderAt(`/tarefas/${TASK_ID}`);
-    await screen.findByText("Concluída");
+    renderAt(`/tasks/${TASK_ID}`);
+    await screen.findByText("Succeeded");
 
     await userEvent.click(screen.getByRole("tab", { name: "Evidência" }));
 
     expect(await screen.findByText("5 passed")).toBeInTheDocument();
-    expect(screen.getByText("Verificado")).toBeInTheDocument();
+    expect(screen.getByText("Verified")).toBeInTheDocument();
     expect(screen.getByText("Passou")).toBeInTheDocument();
   });
 
@@ -287,8 +287,8 @@ describe("TaskDetail", () => {
       [`/tasks/${TASK_ID}/cancel`]: [task({ status: "CANCELLED" })],
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    renderAt(`/tarefas/${TASK_ID}`);
-    await screen.findByText("Na fila");
+    renderAt(`/tasks/${TASK_ID}`);
+    await screen.findByText("Queued");
 
     await userEvent.click(screen.getByRole("button", { name: /cancelar tarefa/i }));
 
@@ -305,13 +305,13 @@ describe("TaskDetail", () => {
 
     it("shows the planner's plan on the Spec tab, marked as generated", async () => {
       routeFetch({ [`/tasks/${TASK_ID}`]: [task({ plan })] });
-      renderAt(`/tarefas/${TASK_ID}`);
-      await screen.findByText("Executando");
+      renderAt(`/tasks/${TASK_ID}`);
+      await screen.findByText("Running");
 
       await userEvent.click(screen.getByRole("tab", { name: "Spec" }));
 
       const section = (await screen.findByRole("region", { name: "Plano do planner" })) as HTMLElement;
-      expect(within(section).getByText("Gerado")).toBeInTheDocument();
+      expect(within(section).getByText("Generated")).toBeInTheDocument();
       for (const line of [...plan.steps, ...plan.likely_files, ...plan.risks, ...plan.tests_to_add]) {
         expect(within(section).getByText(line)).toBeInTheDocument();
       }
@@ -319,8 +319,8 @@ describe("TaskDetail", () => {
 
     it("says there is no plan instead of showing an empty section", async () => {
       routeFetch({ [`/tasks/${TASK_ID}`]: [task({ plan: null })] });
-      renderAt(`/tarefas/${TASK_ID}`);
-      await screen.findByText("Executando");
+      renderAt(`/tasks/${TASK_ID}`);
+      await screen.findByText("Running");
 
       await userEvent.click(screen.getByRole("tab", { name: "Spec" }));
 

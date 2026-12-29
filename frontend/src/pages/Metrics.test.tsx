@@ -54,7 +54,7 @@ describe("Metrics", () => {
   it("shows a loading state before the first response arrives", () => {
     vi.mocked(fetch).mockReturnValue(new Promise(() => {}));
     renderMetrics();
-    expect(screen.getByText(/carregando métricas/i)).toBeInTheDocument();
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
   });
 
   it("shows an empty state when no task finished in the period", async () => {
@@ -62,7 +62,7 @@ describe("Metrics", () => {
       ok(summary({ tasks: 0, success_rate: null, cost_per_task: null })),
     );
     renderMetrics();
-    expect(await screen.findByText(/nenhuma tarefa concluída neste período/i)).toBeInTheDocument();
+    expect(await screen.findByText(/no finished tasks in this period/i)).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
@@ -71,9 +71,9 @@ describe("Metrics", () => {
       .mockResolvedValueOnce(new Response("{}", { status: 500 }))
       .mockResolvedValueOnce(ok(summary()));
     renderMetrics();
-    expect(await screen.findByRole("alert")).toHaveTextContent(/falha ao carregar as métricas/i);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not load metrics\. \(HTTP 500\)/i);
 
-    await userEvent.click(screen.getByRole("button", { name: /tentar de novo/i }));
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
 
     expect(await screen.findByText("75%")).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -83,17 +83,34 @@ describe("Metrics", () => {
     vi.mocked(fetch).mockResolvedValue(ok(summary()));
     renderMetrics();
 
-    expect(await screen.findByText("75%")).toBeInTheDocument(); // taxa de sucesso
-    expect(screen.getByText("US$ 0,30")).toBeInTheDocument(); // custo por tarefa
-    expect(screen.getByText("US$ 0,40")).toBeInTheDocument(); // custo por sucesso
-    expect(screen.getByText("12,4 s")).toBeInTheDocument(); // p50
-    expect(screen.getByText("1 min 35 s")).toBeInTheDocument(); // p95
-    expect(screen.getByText("12,5%")).toBeInTheDocument(); // falha de tool
-    expect(screen.getByRole("row", { name: /taxa de negação/i })).toHaveTextContent("—");
+    expect(await screen.findByText("75%")).toBeInTheDocument(); // success rate
+    expect(screen.getByText("$0.30")).toBeInTheDocument(); // cost per task
+    expect(screen.getByText("$0.40")).toBeInTheDocument(); // cost per success
+    expect(screen.getByText("12.4s")).toBeInTheDocument(); // p50
+    expect(screen.getByText("1m 35s")).toBeInTheDocument(); // p95
+    expect(screen.getByText("12.5%")).toBeInTheDocument(); // tool failure
+    expect(screen.getByRole("row", { name: /deny rate/i })).toHaveTextContent("—");
     // Numbers are read as columns of digits.
     expect(screen.getByText("75%")).toHaveClass("tabular-nums");
     // Counts by status come with the status text, not color alone.
-    expect(screen.getByRole("row", { name: /^concluída 3$/i })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /^succeeded 3$/i })).toBeInTheDocument();
+  });
+
+  it("summarizes the period in stat tiles above the tables", async () => {
+    vi.mocked(fetch).mockResolvedValue(ok(summary()));
+    renderMetrics();
+    expect(await screen.findByText("Finished tasks")).toBeInTheDocument();
+    expect(screen.getByText("Total cost")).toBeInTheDocument();
+    expect(screen.getByText("$1.20")).toBeInTheDocument();
+    expect(document.title).toBe("Metrics · Warden");
+  });
+
+  it("shows the forbidden state on a 403", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response("{}", { status: 403 }));
+    renderMetrics();
+    expect(await screen.findByText(/don't have permission/i)).toBeInTheDocument();
+    expect(screen.getByText("tasks:read")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /try again/i })).not.toBeInTheDocument();
   });
 
   it("asks for the selected period", async () => {
@@ -102,7 +119,7 @@ describe("Metrics", () => {
     await screen.findByText("75%");
     expect(String(vi.mocked(fetch).mock.calls[0][0])).toMatch(/\/metrics\/summary\?from=/);
 
-    await userEvent.selectOptions(screen.getByLabelText(/período/i), "all");
+    await userEvent.selectOptions(screen.getByLabelText("Period"), "all");
 
     await waitFor(() => {
       const last = String(vi.mocked(fetch).mock.calls.at(-1)?.[0]);

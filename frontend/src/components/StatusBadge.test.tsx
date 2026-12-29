@@ -4,19 +4,19 @@ import { StatusBadge } from "./StatusBadge";
 
 // Mirrors warden/models.py's TASK_STATUSES and DESIGN.md's status table.
 const STATUSES_AND_LABELS: [string, string][] = [
-  ["QUEUED", "Na fila"],
-  ["RUNNING", "Executando"],
-  ["VERIFYING", "Verificando"],
-  ["WAITING_APPROVAL", "Aguardando aprovação"],
-  ["SUCCEEDED", "Concluída"],
-  ["FAILED", "Falhou"],
-  ["CANCELLED", "Cancelada"],
-  ["TIMED_OUT", "Tempo esgotado"],
-  ["BUDGET_EXCEEDED", "Orçamento excedido"],
+  ["QUEUED", "Queued"],
+  ["RUNNING", "Running"],
+  ["VERIFYING", "Verifying"],
+  ["WAITING_APPROVAL", "Waiting for approval"],
+  ["SUCCEEDED", "Succeeded"],
+  ["FAILED", "Failed"],
+  ["CANCELLED", "Cancelled"],
+  ["TIMED_OUT", "Timed out"],
+  ["BUDGET_EXCEEDED", "Budget exceeded"],
 ];
 
 describe("StatusBadge", () => {
-  it.each(STATUSES_AND_LABELS)("shows the Portuguese label for %s", (status, label) => {
+  it.each(STATUSES_AND_LABELS)("shows the label for %s", (status, label) => {
     render(<StatusBadge status={status} />);
     expect(screen.getByText(label)).toBeInTheDocument();
   });

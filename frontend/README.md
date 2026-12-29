@@ -4,7 +4,10 @@ Frontend do control plane (Vite + React + TypeScript). A base de ferramental vei
 (`docs/plano-12-semanas.md`, ADR-023), sem decisão visual; a identidade visual veio depois, e vive no
 `DESIGN.md` da raiz (tokens de cor, tipografia, espaçamento, ícones e acessibilidade), aplicada
 pelo ADR-024. Há paleta e fontes (Fira Sans e Fira Code, self-hosted), mas **não há kit de
-componentes** (shadcn ou outro): os componentes são próprios.
+componentes** (shadcn ou outro): os componentes são próprios, em `src/components/ui/`.
+
+A interface é em inglês. Rotas: `/` (Tasks), `/tasks/new`, `/tasks/:id`, `/approvals`, `/metrics` e
+`/settings`; qualquer outro caminho mostra a tela 404.
 
 ## Rodar localmente
 
@@ -44,7 +47,7 @@ tipado em vez de deixar o chamador checar `response.status` manualmente.
 
 ## Autenticação de desenvolvimento
 
-Não existe `/auth/login` ainda (ADR-020). A tela "Configurações" pede que o usuário cole o
+Não existe `/auth/login` ainda (ADR-020). A tela "Settings" (`/settings`) pede que o usuário cole o
 token gerado por `make user-token email=... scopes="tasks:write tasks:read audit:read approvals:read
 approvals:decide" role=worker` no backend. Um usuário criado sem `role=worker` recebe o papel
 `user`, cujas tarefas só leem o repositório, e o comando nunca altera o papel de um usuário que

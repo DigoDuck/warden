@@ -7,12 +7,12 @@ interface EffectEntry {
   label: string;
 }
 
-// warden/policy/engine.py's Effect, DESIGN.md's domain-semantics table: the heart of "o
-// modelo propõe, o control plane decide".
+// warden/policy/engine.py's Effect, DESIGN.md's domain-semantics table: the heart of "the
+// model proposes, the control plane decides".
 const EFFECT: Record<string, EffectEntry> = {
-  allow: { tone: "ok", icon: CheckCircle, label: "Permitido" },
-  deny: { tone: "danger", icon: ShieldX, label: "Negado" },
-  require_approval: { tone: "warn", icon: Hand, label: "Aguarda aprovação" },
+  allow: { tone: "ok", icon: CheckCircle, label: "Allowed" },
+  deny: { tone: "danger", icon: ShieldX, label: "Denied" },
+  require_approval: { tone: "warn", icon: Hand, label: "Needs approval" },
 };
 
 /** The only place that turns a policy effect into color, icon and text. An unrecognised

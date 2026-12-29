@@ -53,7 +53,7 @@ describe("Approvals (Decision Queue)", () => {
     expect(screen.getByText(/abre pr em repositório protegido/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: new RegExp(TASK_ID) })).toHaveAttribute(
       "href",
-      `/tarefas/${TASK_ID}`,
+      `/tasks/${TASK_ID}`,
     );
   });
 

@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { BarChart3, ClipboardCheck, ListChecks, Menu, Plus, Settings, type LucideIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { apiFetch } from "../api/client";
 import type { ApprovalOut } from "../api/types";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { ButtonLink } from "./ui/Button";
 
 interface NavItem {
   to: string;
@@ -13,44 +15,75 @@ interface NavItem {
   badge?: boolean;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { to: "/", label: "Tarefas", icon: ListChecks, end: true },
-  { to: "/tarefas/nova", label: "Nova tarefa", icon: Plus },
-  { to: "/aprovacoes", label: "Aprovações", icon: ClipboardCheck, badge: true },
-  { to: "/metricas", label: "Métricas", icon: BarChart3 },
-  { to: "/configuracoes", label: "Configurações", icon: Settings },
+/** "New task" is not a destination (it is the button above) and Settings sits at the bottom. */
+export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
+  {
+    label: "Operate",
+    items: [
+      { to: "/", label: "Tasks", icon: ListChecks, end: true },
+      { to: "/approvals", label: "Approvals", icon: ClipboardCheck, badge: true },
+    ],
+  },
+  { label: "Govern", items: [{ to: "/metrics", label: "Metrics", icon: BarChart3 }] },
 ];
 
-function NavItems({ pendingCount }: { pendingCount: number }): ReactNode {
+const SETTINGS_ITEM: NavItem = { to: "/settings", label: "Settings", icon: Settings };
+
+function NavItemLink({ item, pendingCount }: { item: NavItem; pendingCount: number }) {
+  const { to, label, icon: Icon, end, badge } = item;
   return (
-    <ul className="flex flex-col gap-1 lg:mt-2">
-      {NAV_ITEMS.map(({ to, label, icon: Icon, end, badge }) => (
-        <li key={to}>
-          <NavLink
-            to={to}
-            end={end}
-            className={({ isActive }) =>
-              `flex items-center gap-3 rounded-md border-l-2 px-3 py-2 text-sm ${
-                isActive
-                  ? "border-accent bg-surface-raised text-fg"
-                  : "border-transparent text-fg-muted"
-              }`
-            }
-          >
-            <Icon size={20} strokeWidth={1.5} aria-hidden={true} />
-            {label}
-            {badge && pendingCount > 0 && (
-              // DESIGN.md: named via visually-hidden text, not aria-label on a bare <span>
-              // — a <span> has no ARIA role of its own to carry that label reliably.
-              <span className="ml-auto flex items-center rounded-full bg-warn px-2 py-0.5 text-xs font-semibold text-bg">
-                <span aria-hidden="true">{pendingCount}</span>
-                <span className="sr-only">{pendingCount} aprovações pendentes</span>
-              </span>
-            )}
-          </NavLink>
-        </li>
+    <NavLink
+      to={to}
+      end={end}
+      className={({ isActive }) =>
+        `flex h-10 items-center gap-3 rounded-md px-3 text-sm ${
+          isActive ? "bg-surface-raised text-fg [&>svg]:text-accent" : "text-fg-muted hover:text-fg"
+        }`
+      }
+    >
+      <Icon size={20} strokeWidth={1.5} aria-hidden={true} />
+      {label}
+      {badge && pendingCount > 0 && (
+        // Named via visually-hidden text, not aria-label on a bare <span>: a <span> has no
+        // ARIA role of its own to carry that label reliably.
+        <span className="ml-auto flex items-center rounded-full bg-warn px-2 text-xs font-semibold text-bg">
+          <span aria-hidden="true">{pendingCount}</span>
+          <span className="sr-only">
+            {pendingCount} pending {pendingCount === 1 ? "approval" : "approvals"}
+          </span>
+        </span>
+      )}
+    </NavLink>
+  );
+}
+
+function NavContent({ pendingCount }: { pendingCount: number }) {
+  // Rendered twice (mobile menu and sidebar), so the label ids have to be unique per copy.
+  const id = useId();
+  return (
+    <div className="flex flex-1 flex-col gap-4">
+      <ButtonLink to="/tasks/new" variant="primary">
+        <Plus size={16} strokeWidth={1.5} aria-hidden={true} />
+        New task
+      </ButtonLink>
+      {NAV_GROUPS.map((group) => (
+        <div key={group.label}>
+          <p id={`${id}-${group.label}`} className="px-3 pb-1 text-xs font-medium text-fg-muted">
+            {group.label}
+          </p>
+          <ul aria-labelledby={`${id}-${group.label}`} className="flex flex-col gap-1">
+            {group.items.map((item) => (
+              <li key={item.to}>
+                <NavItemLink item={item} pendingCount={pendingCount} />
+              </li>
+            ))}
+          </ul>
+        </div>
       ))}
-    </ul>
+      <div className="mt-auto border-t border-border-subtle pt-2">
+        <NavItemLink item={SETTINGS_ITEM} pendingCount={pendingCount} />
+      </div>
+    </div>
   );
 }
 
@@ -97,7 +130,7 @@ export function AppShell() {
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-10 focus:rounded-md focus:bg-surface focus:px-4 focus:py-2"
       >
-        Pular para o conteúdo
+        Skip to content
       </a>
 
       <details ref={mobileMenuRef} className="border-b border-border-subtle bg-surface lg:hidden">
@@ -105,21 +138,24 @@ export function AppShell() {
           <span className="font-semibold">Warden</span>
           <Menu size={20} strokeWidth={1.5} aria-hidden={true} />
         </summary>
-        <nav aria-label="Principal" className="px-2 pb-2">
-          <NavItems pendingCount={pendingCount} />
+        <nav aria-label="Main" className="px-2 pb-2">
+          <NavContent pendingCount={pendingCount} />
         </nav>
       </details>
 
       <nav
-        aria-label="Principal"
-        className="hidden lg:flex lg:w-60 lg:flex-col lg:border-r lg:border-border-subtle lg:bg-surface lg:p-4"
+        aria-label="Main"
+        className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[232px] lg:shrink-0 lg:flex-col lg:overflow-y-auto lg:border-r lg:border-border-subtle lg:bg-surface lg:p-4"
       >
-        <span className="mb-6 px-3 text-lg font-semibold">Warden</span>
-        <NavItems pendingCount={pendingCount} />
+        <span className="mb-4 px-3 text-lg font-semibold">Warden</span>
+        <NavContent pendingCount={pendingCount} />
       </nav>
 
-      <main id="main-content" className="mx-auto w-full max-w-[1280px] flex-1 p-6 lg:p-8">
-        <Outlet />
+      {/* min-w-0: without it a wide table stretches the flex child and scrolls the page. */}
+      <main id="main-content" className="min-w-0 flex-1 p-6 lg:p-8">
+        <ErrorBoundary key={location.pathname}>
+          <Outlet />
+        </ErrorBoundary>
       </main>
     </div>
   );
