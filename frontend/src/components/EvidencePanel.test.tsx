@@ -67,22 +67,22 @@ describe("EvidencePanel", () => {
     serve({ evidence: [] });
     renderPanel();
 
-    expect(screen.getByText(/carregando evidência/i)).toBeInTheDocument();
-    expect(await screen.findByText(/nenhuma evidência ainda/i)).toBeInTheDocument();
+    expect(screen.getByText(/loading/i)).toBeInTheDocument();
+    expect(await screen.findByText(/no evidence yet/i)).toBeInTheDocument();
   });
 
   it("shows the cause of a failure and lets the user try again", async () => {
     serve({ detail: "boom" }, 500);
     renderPanel();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/falha ao carregar a evidência/i);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not load the evidence/i);
 
     serve({ evidence: [DIFF] });
-    await userEvent.click(screen.getByRole("button", { name: /tentar de novo/i }));
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
     expect(await screen.findByText("src/app.py")).toBeInTheDocument();
   });
 
-  it("marks every evidence block as Verificado: it is computed by the control plane", async () => {
+  it("marks every evidence block as Verified: it is computed by the control plane", async () => {
     serve({
       evidence: [DIFF, command("lint", "passed", "All checks passed!")],
     });
@@ -99,17 +99,17 @@ describe("EvidencePanel", () => {
     });
     renderPanel();
 
-    const block = (await screen.findByRole("region", { name: /testes/i })) as HTMLElement;
-    expect(within(block).getByText("Falhou")).toBeInTheDocument();
+    const block = (await screen.findByRole("region", { name: /tests/i })) as HTMLElement;
+    expect(within(block).getByText("Failed")).toBeInTheDocument();
     expect(within(block).getByText("tests --check .")).toBeInTheDocument();
     expect(within(block).getByText(/exit 1/)).toBeInTheDocument();
     expect(within(block).getByText(/FAILED tests\/test_app.py::test_average/)).toBeInTheDocument();
   });
 
   it.each([
-    ["passed", "Passou"],
-    ["timeout", "Tempo esgotado"],
-    ["error", "Erro"],
+    ["passed", "Passed"],
+    ["timeout", "Timed out"],
+    ["error", "Error"],
   ])("labels a %s check as %s", async (status, label) => {
     serve({ evidence: [command("types", status, "out", status === "passed" ? 0 : null)] });
     renderPanel();
@@ -122,14 +122,15 @@ describe("EvidencePanel", () => {
     renderPanel();
 
     const block = (await screen.findByRole("region", { name: /diff/i })) as HTMLElement;
-    expect(within(block).getByText(/2 arquivos/)).toBeInTheDocument();
+    expect(within(block).getByText(/2 files/)).toBeInTheDocument();
     expect(within(block).getByText("+8")).toBeInTheDocument();
     expect(within(block).getByText("−1")).toBeInTheDocument();
     expect(within(block).getByText("src/app.py")).toBeInTheDocument();
     expect(within(block).getByText("tests/test_new.py")).toBeInTheDocument();
-    expect(within(block).getByText("Adicionado")).toBeInTheDocument();
+    expect(within(block).getByText("Added")).toBeInTheDocument();
     // The patch sits in a monospace <pre> that a keyboard user can scroll.
-    const patch = within(block).getByText(/\+def helper\(\) -> int:/);
+    const patch = within(block).getByLabelText("Patch");
+    expect(patch).toHaveTextContent("+def helper() -> int:");
     expect(patch.tagName).toBe("PRE");
     expect(patch).toHaveAttribute("tabindex", "0");
   });
@@ -147,7 +148,7 @@ describe("EvidencePanel", () => {
     });
     renderPanel();
 
-    expect(await screen.findByText(/patch truncado/i)).toBeInTheDocument();
+    expect(await screen.findByText(/patch truncated/i)).toBeInTheDocument();
     expect(screen.getByText(/export too large/)).toBeInTheDocument();
   });
 });
