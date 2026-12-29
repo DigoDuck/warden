@@ -279,6 +279,8 @@ describe("TaskDetail", () => {
             findings: ["ruff failed"],
             verifier: "independent",
             malformed_reason: null,
+            model: "claude-opus-5-5",
+            fallback_from: null,
             created_at: "2026-01-01T00:00:02Z",
           },
         }),

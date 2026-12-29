@@ -14,7 +14,6 @@ import pytest
 from anthropic import AsyncAnthropic
 from openai import AsyncOpenAI
 from pydantic import SecretStr
-from warden.providers.resilient import CircuitBreaker, ResilientProvider
 
 from tests import fake_secrets
 from tests.anthropic_stub import AnthropicStub, StubReply, error_reply, message_reply
@@ -26,6 +25,7 @@ from warden.providers.base import AssistantMessage, Message, ProviderError, User
 from warden.providers.factory import ProviderConfigError, build_provider_factory
 from warden.providers.openai_compat import OpenAICompatProvider
 from warden.providers.pricing import ModelPrice
+from warden.providers.resilient import CircuitBreaker, ResilientProvider
 
 ONE_TURN: list[Message] = [UserMessage(text="go")]
 
@@ -183,9 +183,12 @@ async def test_a_mistake_on_our_side_never_falls_back(status: int) -> None:
 
 async def test_when_both_fail_the_error_says_both() -> None:
     primary, fallback = AnthropicStub([_down()]), AnthropicStub([_down()])
-    with primary.serve() as primary_url, fallback.serve() as fallback_url:
-        with pytest.raises(ProviderError) as caught:
-            await _pair(primary_url, fallback_url).generate(ONE_TURN)
+    with (
+        primary.serve() as primary_url,
+        fallback.serve() as fallback_url,
+        pytest.raises(ProviderError) as caught,
+    ):
+        await _pair(primary_url, fallback_url).generate(ONE_TURN)
     assert caught.value.provider == "openai_compat"
     assert caught.value.fallback is not None
     assert caught.value.fallback.provider == "anthropic"
@@ -214,18 +217,24 @@ async def test_a_conversation_of_the_fallback_goes_back_to_it_with_the_primary_h
 async def test_a_conversation_of_the_primary_fails_instead_of_moving(recorded: str | None) -> None:
     """None is a history from before the provider was recorded: only the primary existed."""
     primary, fallback = AnthropicStub([_down()]), AnthropicStub(_chat())
-    with primary.serve() as primary_url, fallback.serve() as fallback_url:
-        with pytest.raises(ProviderError) as caught:
-            await _pair(primary_url, fallback_url).generate(_history(recorded))
+    with (
+        primary.serve() as primary_url,
+        fallback.serve() as fallback_url,
+        pytest.raises(ProviderError) as caught,
+    ):
+        await _pair(primary_url, fallback_url).generate(_history(recorded))
     assert caught.value.provider == "anthropic"
     assert fallback.requests == []
 
 
 async def test_a_conversation_of_a_provider_that_is_gone_is_refused_unsent() -> None:
     primary, fallback = AnthropicStub([_ok()]), AnthropicStub(_chat())
-    with primary.serve() as primary_url, fallback.serve() as fallback_url:
-        with pytest.raises(ProviderError, match="vanished"):
-            await _pair(primary_url, fallback_url).generate(_history("vanished"))
+    with (
+        primary.serve() as primary_url,
+        fallback.serve() as fallback_url,
+        pytest.raises(ProviderError, match="vanished"),
+    ):
+        await _pair(primary_url, fallback_url).generate(_history("vanished"))
     assert primary.requests == fallback.requests == []
 
 

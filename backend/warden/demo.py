@@ -54,7 +54,9 @@ async def main(kind: str | None) -> int:
     settings = get_settings()
     if kind is not None:
         # The Makefile targets are explicit (demo-fake, demo); no flag means WARDEN_PROVIDER.
-        settings = settings.model_copy(update={"warden_provider": kind})
+        settings = settings.model_copy(
+            update={"warden_provider": kind, "warden_fallback_provider": ""}
+        )
     try:
         provider = build_provider_factory(settings, fake_script=FAKE_SCRIPT)()
     except ProviderConfigError as exc:

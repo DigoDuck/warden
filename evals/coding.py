@@ -419,7 +419,11 @@ def provider_factories(
     run with this provider" (a fake item without a script). Raises SystemExit up front, before
     anything touches the database or the daemon, when the provider cannot run: no key, an unpriced
     or zero-priced model, or a missing fake script."""
-    settings = get_settings().model_copy(update={"warden_provider": kind})
+    # No fallback, whatever the .env says: the published table names one model, and a run that
+    # changed models half way would be measuring two under that name.
+    settings = get_settings().model_copy(
+        update={"warden_provider": kind, "warden_fallback_provider": ""}
+    )
     if kind == "fake":
 
         def fake(item: Item) -> Callable[[], ModelProvider] | None:

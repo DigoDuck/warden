@@ -44,6 +44,10 @@ class VerdictOut(BaseModel):
     verifier: str
     # Set when the reviewer's answer was not a well-formed verdict. Then `passed` is False.
     malformed_reason: str | None
+    # Which model gave it, and the provider that should have when it was a fallback (ADR-011): a
+    # verdict from another model than the configured one must not look like any other.
+    model: str | None
+    fallback_from: str | None
     created_at: datetime
 
 

@@ -68,6 +68,23 @@ describe("Timeline events", () => {
     expect(surface()).toContain("no tool call");
   });
 
+  it.each(["plan.recorded", "model.called", "verify.verdict"])("%s says when a fallback answered, and why", (type) => {
+    const item = row(type, {
+      provider: "openai_compat",
+      model: "qwen",
+      fallback_from: "anthropic",
+      fallback_reason: "OverloadedError 529: Overloaded",
+    });
+    expect(item.getByText("qwen")).toBeInTheDocument();
+    expect(item.getByText(/Fallback from anthropic/)).toBeInTheDocument();
+    expect(surface()).toContain("OverloadedError 529");
+  });
+
+  it("says nothing about a fallback when there was none", () => {
+    row("model.called", { provider: "anthropic", model: "claude-x" });
+    expect(surface()).not.toMatch(/fallback/i);
+  });
+
   it("iteration.started", () => {
     expect(row("iteration.started", { n: 2 }).getByText("Iteration 2 started")).toBeInTheDocument();
   });

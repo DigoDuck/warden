@@ -7,7 +7,7 @@ without a network call and without an API key.
 from collections.abc import Sequence
 from typing import Final
 
-from anthropic import AnthropicError, AsyncAnthropic, omit
+from anthropic import AnthropicError, APIConnectionError, AsyncAnthropic, omit
 from anthropic.types import (
     ContentBlockParam,
     MessageParam,
@@ -28,6 +28,8 @@ from warden.providers.base import (
     ToolSchema,
     Usage,
     UserMessage,
+    is_transient_status,
+    retries_before,
 )
 
 PROVIDER_NAME = "anthropic"
@@ -97,7 +99,7 @@ def to_anthropic_tools(tools: Sequence[ToolSchema]) -> list[ToolParam]:
 
 
 def from_anthropic_message(
-    response: AnthropicMessage, *, requested_model: str | None = None
+    response: AnthropicMessage, *, requested_model: str | None = None, retries: int = 0
 ) -> Completion:
     """Map one API response onto the domain `Completion`."""
     if response.stop_reason is None:
@@ -145,6 +147,7 @@ def from_anthropic_message(
         ],
         refusal=refusal,
         requested_model=requested_model,
+        retries=retries,
         # Present only on a response that came off the wire: the SDK attaches it from the
         # `request-id` header. A response built in a test has no such attribute.
         request_id=getattr(response, "_request_id", None),
@@ -189,7 +192,8 @@ class AnthropicProvider:
         # imports the SDK, so the OpenAI-compatible adapter can raise the same one. `detail` is
         # the API's message, which is untrusted text and is bounded by ProviderError itself.
         try:
-            response = await self._client.messages.create(
+            # The raw response only for `retries_taken`, which the parsed one does not carry.
+            raw = await self._client.messages.with_raw_response.create(
                 model=requested,
                 max_tokens=max_tokens,
                 messages=to_anthropic_messages(messages),
@@ -197,16 +201,23 @@ class AnthropicProvider:
                 system=system if system is not None else omit,
                 output_config={"effort": DEFAULT_EFFORT},
             )
+            response = await raw.parse()
         except AnthropicError as exc:
+            status_code = getattr(exc, "status_code", None)
             raise ProviderError(
                 provider=PROVIDER_NAME,
                 model=requested,
                 error_type=type(exc).__name__,
-                status_code=getattr(exc, "status_code", None),
+                status_code=status_code,
                 detail=getattr(exc, "message", None) or str(exc),
+                # A timeout is an APIConnectionError too.
+                transient=isinstance(exc, APIConnectionError) or is_transient_status(status_code),
+                retries=retries_before(exc),
             ) from exc
         try:
-            return from_anthropic_message(response, requested_model=requested)
+            return from_anthropic_message(
+                response, requested_model=requested, retries=raw.retries_taken
+            )
         except ValueError as exc:
             # A response did arrive, so the API billed it, but it cannot be mapped (a missing or
             # new stop_reason; pydantic's ValidationError is a ValueError). The usage and the
@@ -223,4 +234,5 @@ class AnthropicProvider:
                     cache_read_input_tokens=response.usage.cache_read_input_tokens or 0,
                 ),
                 response_model=response.model,
+                retries=raw.retries_taken,
             ) from exc

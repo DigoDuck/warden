@@ -10,7 +10,7 @@ import json
 from collections.abc import Sequence
 from typing import Any, Final, cast
 
-from openai import AsyncOpenAI, OpenAIError, omit
+from openai import APIConnectionError, AsyncOpenAI, OpenAIError, omit
 from openai.types.chat import (
     ChatCompletion,
     ChatCompletionMessageParam,
@@ -29,6 +29,8 @@ from warden.providers.base import (
     ToolSchema,
     Usage,
     UserMessage,
+    is_transient_status,
+    retries_before,
 )
 
 PROVIDER_NAME = "openai_compat"
@@ -124,7 +126,9 @@ def _usage(response: ChatCompletion) -> Usage | None:
     )
 
 
-def from_chat_completion(response: ChatCompletion, *, requested_model: str) -> Completion:
+def from_chat_completion(
+    response: ChatCompletion, *, requested_model: str, retries: int = 0
+) -> Completion:
     """Map one API response onto the domain `Completion`. ValueError when it cannot be used."""
     usage = _usage(response)
     if not response.choices or response.choices[0].message is None:
@@ -172,6 +176,7 @@ def from_chat_completion(response: ChatCompletion, *, requested_model: str) -> C
         raw_content=message.model_dump(mode="json", exclude_none=True),
         refusal=refusal,
         requested_model=requested_model,
+        retries=retries,
         request_id=getattr(response, "_request_id", None),
     )
 
@@ -199,32 +204,42 @@ class OpenAICompatProvider:
     ) -> Completion:
         requested = model or self._model
 
-        def failure(exc: Exception, response: ChatCompletion | None = None) -> ProviderError:
+        def failure(
+            exc: Exception, response: ChatCompletion | None = None, retries: int = 0
+        ) -> ProviderError:
+            status_code = getattr(exc, "status_code", None)
             return ProviderError(
                 provider=PROVIDER_NAME,
                 model=requested,
                 error_type=type(exc).__name__,
-                status_code=getattr(exc, "status_code", None),
+                status_code=status_code,
                 detail=getattr(exc, "message", None) or str(exc),
                 # A response that arrived was billed even when it cannot be used (ADR-035).
                 usage=_usage(response) if response is not None else None,
                 response_model=response.model if response is not None else None,
+                # A timeout is an APIConnectionError too.
+                transient=isinstance(exc, APIConnectionError) or is_transient_status(status_code),
+                retries=retries,
             )
 
         try:
-            response: object = await self._client.chat.completions.create(
+            # The raw response only for `retries_taken`, which the parsed one does not carry.
+            raw = await self._client.chat.completions.with_raw_response.create(
                 model=requested,
                 messages=to_chat_messages(messages, system=system),
                 tools=to_chat_tools(tools) if tools else omit,
                 max_completion_tokens=max_tokens if self._new_limit_name else omit,
                 max_tokens=omit if self._new_limit_name else max_tokens,
             )
+            response: object = raw.parse()
         except OpenAIError as exc:
-            raise failure(exc) from exc
+            raise failure(exc, retries=retries_before(exc)) from exc
         if not isinstance(response, ChatCompletion):
             # The SDK hands back the raw text of a 200 that is not JSON.
             raise failure(ValueError("the answer is not a chat completion; check the base URL"))
         try:
-            return from_chat_completion(response, requested_model=requested)
+            return from_chat_completion(
+                response, requested_model=requested, retries=raw.retries_taken
+            )
         except ValueError as exc:
-            raise failure(exc, response) from exc
+            raise failure(exc, response, raw.retries_taken) from exc
