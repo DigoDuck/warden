@@ -61,6 +61,15 @@ export function DecisionPanel({ task }: { task: TaskOut }) {
         <section aria-label="Reviewer verdict">
           <Card title="Reviewer verdict" actions={<ProvenanceBadge kind="generated" detail="independent reviewer" />}>
             <Verdict task={task} />
+            {task.verdict?.model && (
+              <p className="mt-2 text-xs text-fg-muted">
+                Given by <code className="font-mono wrap-anywhere">{task.verdict.model}</code>
+              </p>
+            )}
+            {task.verdict?.fallback_from && (
+              // Whoever trusts this verdict has to know it is not the usual reviewer's.
+              <p className="text-xs text-warn">Fallback from {task.verdict.fallback_from}, which was down.</p>
+            )}
           </Card>
         </section>
       </div>

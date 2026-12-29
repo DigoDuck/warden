@@ -68,6 +68,11 @@ WARDEN_OPENAI_INPUT_USD_PER_MTOK=0
 WARDEN_OPENAI_OUTPUT_USD_PER_MTOK=0
 ```
 
+**Quando o provider cai.** Com `WARDEN_FALLBACK_PROVIDER` e `WARDEN_FALLBACK_MODEL`, uma tarefa que
+ia começar durante uma queda começa no outro provider. Vem desligado, porque manda o código para
+outra empresa, a outro preço. Uma tarefa em andamento não troca de provider: falha com o motivo.
+Chave inválida não aciona o fallback ([ADR-011](docs/adr/ADR-011-provider-fallback.md)).
+
 O teto vale para as **últimas 24 horas** (janela deslizante), somando todas as tarefas. Atingido o
 teto, `POST /tasks` responde 429 e a UI avisa que a tarefa não foi criada; as tarefas que já
 estavam na fila esperam, e voltam a ser pegas quando a janela libera ou o teto sobe. Mudar o teto

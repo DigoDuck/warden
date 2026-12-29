@@ -203,7 +203,7 @@
 - ADR-011 (routing e experimento).
 
 **Pronto quando:**
-- [ ] derrubar o provider primário (URL inválida) aciona fallback; teste mostra breaker abrir após K falhas e fechar após half-open
+- [x] derrubar o provider primário (URL inválida) aciona fallback; teste mostra breaker abrir após K falhas e fechar após half-open (`test_provider_fallback_worker.py`, `test_resilient_provider.py`)
 - [ ] tabela A/B/C publicada com success, custo, custo por sucesso, latência p50, escalation rate
 - [ ] experimento self-review vs reviewer independente publicado (escaped defects)
 

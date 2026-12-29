@@ -70,6 +70,16 @@ function Disclosure({ label, children }: { label: string; children: ReactNode })
   );
 }
 
+/** Another provider than the configured one answered (ADR-011), and why. */
+function FallbackNote({ p }: { p: Payload }) {
+  if (!p.fallback_from) return null;
+  return (
+    <p className="text-xs text-warn wrap-anywhere">
+      Fallback from {text(p.fallback_from)}: {text(p.fallback_reason)}
+    </p>
+  );
+}
+
 const PLAN_PARTS = [
   ["Steps", "steps"],
   ["Likely files", "likely_files"],
@@ -84,8 +94,10 @@ function PlanRecorded({ p }: { p: Payload }) {
       <Line>
         <strong>Plan recorded</strong>
         <ProvenanceBadge kind="generated" />
+        {Boolean(p.model) && <Mono>{text(p.model)}</Mono>}
         <Muted>{formatUsd(text(p.cost_usd))}</Muted>
       </Line>
+      <FallbackNote p={p} />
       {p.malformed_reason ? (
         <p>The planner's answer was malformed: {text(p.malformed_reason)}</p>
       ) : (
@@ -110,17 +122,21 @@ function PlanRecorded({ p }: { p: Payload }) {
 // ADR-010: the verdict is a model's answer. It is "Generated" whatever it says.
 function VerifyVerdict({ p }: { p: Payload }) {
   return (
-    <Line>
-      {p.malformed ? (
-        <Badge tone="danger" icon={TriangleAlert} label="Malformed verdict" />
-      ) : p.passed === true ? (
-        <Badge tone="ok" icon={CheckCircle} label="Approved" />
-      ) : (
-        <Badge tone="danger" icon={XCircle} label="Rejected" />
-      )}
-      <ProvenanceBadge kind="generated" detail="independent reviewer" />
-      <Muted>{formatUsd(text(p.cost_usd))}</Muted>
-    </Line>
+    <>
+      <Line>
+        {p.malformed ? (
+          <Badge tone="danger" icon={TriangleAlert} label="Malformed verdict" />
+        ) : p.passed === true ? (
+          <Badge tone="ok" icon={CheckCircle} label="Approved" />
+        ) : (
+          <Badge tone="danger" icon={XCircle} label="Rejected" />
+        )}
+        <ProvenanceBadge kind="generated" detail="independent reviewer" />
+        {Boolean(p.model) && <Mono>{text(p.model)}</Mono>}
+        <Muted>{formatUsd(text(p.cost_usd))}</Muted>
+      </Line>
+      <FallbackNote p={p} />
+    </>
   );
 }
 
@@ -165,15 +181,18 @@ const RENDERERS: Record<string, (p: Payload) => ReactNode> = {
   "iteration.started": (p) => <strong>Iteration {text(p.n)} started</strong>,
   // `raw_content` (the model's turn) stays behind "Raw".
   "model.called": (p) => (
-    <Line>
-      <strong>Model called</strong>
-      <Mono>{text(p.model)}</Mono>
-      <Muted>
-        {formatNumber(p.tokens_in as number)} in · {formatNumber(p.tokens_out as number)} out ·{" "}
-        {formatUsd(text(p.cost_usd))}
-      </Muted>
-      {Boolean(p.stop_reason) && <Muted>stop: {text(p.stop_reason)}</Muted>}
-    </Line>
+    <>
+      <Line>
+        <strong>Model called</strong>
+        <Mono>{text(p.model)}</Mono>
+        <Muted>
+          {formatNumber(p.tokens_in as number)} in · {formatNumber(p.tokens_out as number)} out ·{" "}
+          {formatUsd(text(p.cost_usd))}
+        </Muted>
+        {Boolean(p.stop_reason) && <Muted>stop: {text(p.stop_reason)}</Muted>}
+      </Line>
+      <FallbackNote p={p} />
+    </>
   ),
   "model.failed": (p) => (
     <>
