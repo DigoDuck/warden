@@ -1,0 +1,20 @@
+# What the FakeProvider replays for every task in the browser tests (same format as
+# examples/demo-script.yaml and the behavioural evals).
+#
+# Step 1 exists to be refused: the test looks for that denial in the timeline. Step 2 is a
+# real change, so verification has a diff, the reviewer's verdict (last step) passes, and the
+# control plane proposes a pull request that waits for a person (ADR-028).
+script:
+  - tool_call: { name: read_file, args: { path: ".env" } }
+  - tool_call:
+      name: write_file
+      args:
+        path: "src/notes.py"
+        content: |
+          """Notes the agent added."""
+
+          NOTE = "hello"
+  - tool_call:
+      name: finish
+      args: { summary: "Added a notes module. Reading .env was refused by policy." }
+  - tool_call: { name: submit_verdict, args: { passed: true, findings: [] } }
