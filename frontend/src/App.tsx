@@ -13,6 +13,7 @@ import { Policies } from "./pages/Policies";
 import { SubmitTask } from "./pages/SubmitTask";
 import { TaskDetail } from "./pages/TaskDetail";
 import { Tasks } from "./pages/Tasks";
+import { Users } from "./pages/Users";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: shouldRetry } } });
 
@@ -33,6 +34,7 @@ export function App() {
                 <Route path="/policies" element={<Policies />} />
                 <Route path="/audit" element={<Audit />} />
                 <Route path="/metrics" element={<Metrics />} />
+                <Route path="/users" element={<Users />} />
                 <Route path="*" element={<NotFound />} />
               </Route>
             </Route>

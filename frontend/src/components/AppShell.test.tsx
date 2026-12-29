@@ -7,6 +7,7 @@ import { Approvals } from "../pages/Approvals";
 import { SubmitTask } from "../pages/SubmitTask";
 import { TaskDetail } from "../pages/TaskDetail";
 import { Tasks } from "../pages/Tasks";
+import { Users } from "../pages/Users";
 import { clearToken, getToken, setToken } from "../api/token";
 import { ADMIN, json, USER } from "../test/session";
 import { AppShell, NAV_GROUPS } from "./AppShell";
@@ -198,6 +199,7 @@ describe("AppShell", () => {
     ["/tasks/new", <SubmitTask />],
     ["/tasks/:id", <TaskDetail />],
     ["/approvals", <Approvals />],
+    ["/users", <Users />],
   ])("renders exactly one main landmark on %s", (path, page) => {
     // Never resolves: every page stays in its first render, which is all this looks at.
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
