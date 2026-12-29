@@ -9,6 +9,7 @@ from warden.config import Settings
 from warden.providers.base import ModelProvider
 from warden.providers.fake import FakeProvider
 from warden.providers.pricing import PRICES, ModelPrice, declare_price
+from warden.providers.router import ModelTiers
 
 _NO_KEY = (
     "ANTHROPIC_API_KEY is not set. Put it in the .env file at the repository root, or use the "
@@ -70,6 +71,47 @@ def build_provider_factory(
     return lambda: provider
 
 
+def model_tiers(settings: Settings) -> ModelTiers:
+    """The models the routing strategies choose between. Refuses at startup what would otherwise
+    fail the first task that asks for a strategy."""
+    match settings.warden_provider:
+        case "fake":
+            # The same scripted model twice: a strategy, its record and its escalation can all be
+            # rehearsed without spending.
+            return ModelTiers("fake-model", "fake-model")
+        case "openai_compat":
+            if settings.warden_cheap_model:
+                raise ProviderConfigError(
+                    "WARDEN_CHEAP_MODEL does not work with WARDEN_PROVIDER=openai_compat: only one "
+                    "price can be declared, and the spend cap needs one for each model"
+                )
+            return ModelTiers(settings.warden_model)
+        case "anthropic":
+            from warden.providers.anthropic import DEFAULT_CHEAP_MODEL
+
+            cheap = settings.warden_cheap_model or DEFAULT_CHEAP_MODEL
+            _require_price(cheap, "WARDEN_CHEAP_MODEL")
+            strong = settings.warden_model
+            return ModelTiers(strong, cheap if cheap != strong else None)
+        case _:
+            assert_never(settings.warden_provider)
+
+
+def _require_price(model: str, variable: str) -> None:
+    """The price is checked BEFORE the first call: cost_usd() raising after the call means a paid
+    call with no model_calls row, invisible to the spend cap. A zero price (fake-model) counts as
+    unpriced here too: its rows would cost 0 and never move the cap. `known` leaves those out so
+    the message never offers them."""
+    billable = {
+        name
+        for name, price in PRICES.items()
+        if price.input_per_mtok > 0 or price.output_per_mtok > 0
+    }
+    if model not in billable:
+        known = ", ".join(sorted(billable))
+        raise ProviderConfigError(f"{variable}={model!r} has no price; known: {known}")
+
+
 def _build(
     kind: Literal["anthropic", "openai_compat"], settings: Settings, model: str, variable: str
 ) -> ModelProvider:
@@ -91,18 +133,7 @@ def _build_anthropic(settings: Settings, model: str, variable: str) -> ModelProv
     # (paid) call with a 401.
     if not key.strip():
         raise ProviderConfigError(_NO_KEY)
-    # The price is checked BEFORE the first call: cost_usd() raising after the call
-    # means a paid call with no model_calls row, invisible to the spend cap.
-    # A zero price (fake-model) counts as unpriced here too: its rows would cost 0 and
-    # never move the cap. `known` leaves those out so the message never offers them.
-    billable = {
-        name
-        for name, price in PRICES.items()
-        if price.input_per_mtok > 0 or price.output_per_mtok > 0
-    }
-    if model not in billable:
-        known = ", ".join(sorted(billable))
-        raise ProviderConfigError(f"{variable}={model!r} has no price; known: {known}")
+    _require_price(model, variable)
     from anthropic import AsyncAnthropic
 
     from warden.providers.anthropic import ANTHROPIC_MAX_RETRIES, AnthropicProvider

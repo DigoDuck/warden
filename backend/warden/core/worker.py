@@ -20,7 +20,7 @@ import socket
 import uuid
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from docker.errors import DockerException
@@ -41,11 +41,22 @@ from warden.core.loop import (
 from warden.core.replay import ResumeState, rebuild
 from warden.db import make_engine, make_session_factory
 from warden.identity.jwt import KeyPair, load_keys
-from warden.models import Task
+from warden.models import Task, TaskEvent
 from warden.plan.planner import Planner, ProviderPlanner
 from warden.policy.engine import DEFAULT_POLICY_FILE, Policy, load_policy, never_readable
 from warden.providers.base import ModelProvider
-from warden.providers.factory import ProviderConfigError, build_provider_factory
+from warden.providers.factory import (
+    ProviderConfigError,
+    build_provider_factory,
+    model_tiers,
+)
+from warden.providers.router import (
+    ModelTiers,
+    Route,
+    RoutedProvider,
+    RoutingStrategy,
+    choose_route,
+)
 from warden.sandbox.docker import (
     Sandbox,
     SandboxProfile,
@@ -254,6 +265,31 @@ async def _watch_cancel(
             return
 
 
+async def route_for(session: AsyncSession, task: Task, tiers: ModelTiers) -> Route | None:
+    """The model choice for this claim (ADR-041). None when the task asked for no strategy.
+
+    Decided by the first claim only. Every later one reads back what the first recorded, even
+    when that is "no route": the conversation already belongs to the model that started it.
+    """
+    if task.routing_strategy is None:
+        return None
+    created = await session.scalar(
+        select(TaskEvent.payload)
+        .where(TaskEvent.task_id == task.id, TaskEvent.type == events.TASK_CREATED)
+        .limit(1)
+    )
+    if created is not None:
+        recorded = created.get("route")
+        return Route.model_validate(recorded) if recorded is not None else None
+    return choose_route(
+        # The CHECK on the column is what makes this cast true.
+        cast(RoutingStrategy, task.routing_strategy),
+        task.spec,
+        tiers,
+        escalation=task.escalated_from is not None,
+    )
+
+
 async def run_claimed_task(
     session: AsyncSession,
     task: Task,
@@ -269,6 +305,7 @@ async def run_claimed_task(
     reviewer: Reviewer | None = None,
     publisher: ToolRegistry | None = None,
     planner: Planner | None = None,
+    route: Route | None = None,
 ) -> RunResult:
     """Run a task from wherever it left off.
 
@@ -317,6 +354,7 @@ async def run_claimed_task(
             reviewer=reviewer,
             publisher=publisher,
             planner=planner,
+            route=route,
         )
         run_span.set(
             {
@@ -430,7 +468,9 @@ class Worker:
         profile: SandboxProfile | None = None,
         keep_workspaces: bool = False,
         daily_spend_cap_usd: Decimal | None = None,
+        tiers: ModelTiers | None = None,
     ) -> None:
+        self._tiers = tiers or ModelTiers()
         self._daily_spend_cap_usd = daily_spend_cap_usd
         self._capped = False
         self._sessions = session_factory
@@ -558,10 +598,16 @@ class Worker:
                 # FakeProvider's position consistent between the two (ADR-010).
                 provider = self._provider_factory()
                 try:
+                    route = await route_for(session, claimed, self._tiers)
+                    routed: ModelProvider = (
+                        RoutedProvider(provider, route.model)
+                        if route is not None and route.model is not None
+                        else provider
+                    )
                     result = await run_claimed_task(
                         session,
                         claimed,
-                        provider,
+                        routed,
                         self._policy,
                         self._workspace,
                         build_registry(sandbox),
@@ -573,10 +619,12 @@ class Worker:
                         verifier=Verifier(
                             sandbox, self._workspace, exclude=never_readable(self._policy)
                         ),
+                        # Never the routed model: a cheaper judge would make a strategy look
+                        # better than it is (ADR-041).
                         reviewer=ProviderReviewer(provider),
-                        # The planner (ADR-031) shares the provider like the reviewer: same
-                        # FakeProvider script, same model, one provider per task.
-                        planner=ProviderPlanner(provider),
+                        # The planner (ADR-031) works for the agent, so it runs on its model.
+                        planner=ProviderPlanner(routed),
+                        route=route,
                         # None when GitHub is not configured: no publication phase then.
                         publisher=build_publish_registry(sandbox),
                     )
@@ -720,6 +768,7 @@ async def main() -> int:  # pragma: no cover - process entry point
         provider_factory = build_provider_factory(
             settings, fake_script=args.script or DEMO_SCRIPT, resume_aware=True
         )
+        tiers = model_tiers(settings)
     except ProviderConfigError as exc:
         log.error("worker.config_invalid", error=str(exc))
         return 1
@@ -742,6 +791,7 @@ async def main() -> int:  # pragma: no cover - process entry point
         keys,
         daily_spend_cap_usd=settings.warden_daily_spend_cap_usd,
         budget=ceiling_from_settings(settings),
+        tiers=tiers,
     )
     # For the lines outside `run_once`: startup, the janitor, a crash and the shutdown.
     structlog.contextvars.bind_contextvars(worker_id=worker.id)
@@ -755,6 +805,8 @@ async def main() -> int:  # pragma: no cover - process entry point
     if settings.warden_provider != "fake" and settings.warden_fallback_provider:
         model["fallback_provider"] = settings.warden_fallback_provider
         model["fallback_model"] = settings.warden_fallback_model
+    if settings.warden_provider != "fake" and tiers.cheap:
+        model["cheap_model"] = tiers.cheap
     log.info(
         "worker.started",
         provider=settings.warden_provider,

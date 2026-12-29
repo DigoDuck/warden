@@ -22,6 +22,10 @@ _PER_MTOK = Decimal(1_000_000)
 CACHE_WRITE_MULTIPLIER = Decimal("1.25")
 CACHE_READ_MULTIPLIER = Decimal("0.1")
 
+# Over this many prompt tokens, a model that has a second price charges it for the whole call, the
+# output and the cached part included. One number because one model here does it.
+LONG_PROMPT_TOKENS = 100_000
+
 # Quantum of the `Numeric(12, 6)` column. Rounding here rather than at insert time keeps
 # what the tests assert and what the database stores identical.
 _CENTS = Decimal("0.000001")
@@ -34,9 +38,11 @@ class ModelPrice:
     # The posted cache-read price, when it is not CACHE_READ_MULTIPLIER x input. Claude Opus
     # 5.5 reads cache at $0.20 per 1M, 5% of input: the flat 10% would publish double.
     cache_read_per_mtok: Decimal | None = None
+    # The prices that replace these when the prompt is over LONG_PROMPT_TOKENS.
+    long_prompt: "ModelPrice | None" = None
 
 
-# Only the models this project actually routes between: one frontier and two cheaper ones,
+# Only the models this project actually routes between: one frontier and the cheaper ones,
 # which is what the routing strategies in briefing section 18 need. Listing the whole
 # catalogue would be writing rows nobody reads.
 PRICES: dict[str, ModelPrice] = {
@@ -46,6 +52,11 @@ PRICES: dict[str, ModelPrice] = {
     "claude-opus-5": ModelPrice(Decimal("5.00"), Decimal("25.00")),
     "claude-sonnet-5": ModelPrice(Decimal("2.00"), Decimal("10.00")),
     "claude-haiku-4-5": ModelPrice(Decimal("1.00"), Decimal("5.00")),
+    "claude-haiku-5-5": ModelPrice(
+        Decimal("0.10"),
+        Decimal("0.50"),
+        long_prompt=ModelPrice(Decimal("0.50"), Decimal("2.50")),
+    ),
     # The FakeProvider's model. Priced explicitly at zero rather than special-cased inside
     # cost_usd, so a scripted run goes down the same arithmetic as a real one and an
     # unpriced model still raises.
@@ -104,6 +115,12 @@ def cost_usd(model: str, usage: Usage) -> Decimal:
         price = PRICES[model]
     except KeyError:
         raise _unknown_model(model) from None
+
+    prompt_tokens = (
+        usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens
+    )
+    if price.long_prompt is not None and prompt_tokens > LONG_PROMPT_TOKENS:
+        price = price.long_prompt
 
     cache_read_rate = (
         price.cache_read_per_mtok

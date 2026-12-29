@@ -73,6 +73,13 @@ ia começar durante uma queda começa no outro provider. Vem desligado, porque m
 outra empresa, a outro preço. Uma tarefa em andamento não troca de provider: falha com o motivo.
 Chave inválida não aciona o fallback ([ADR-011](docs/adr/ADR-011-provider-fallback.md)).
 
+**Qual modelo faz a tarefa.** `POST /tasks` aceita `routing_strategy`: `frontier_always` (sempre o
+`WARDEN_MODEL`, igual a não pedir nada), `capability_based` (o mais barato para tarefa simples) ou
+`cheap_first_escalate` (o mais barato primeiro; se a verificação falhar, uma segunda tarefa, ligada à
+primeira, vai para o forte com o orçamento que sobrou). O barato é o `claude-haiku-5-5`, ou o que
+estiver em `WARDEN_CHEAP_MODEL`. Quem revisa é sempre o forte
+([ADR-041](docs/adr/ADR-041-model-router.md)).
+
 O teto vale para as **últimas 24 horas** (janela deslizante), somando todas as tarefas. Atingido o
 teto, `POST /tasks` responde 429 e a UI avisa que a tarefa não foi criada; as tarefas que já
 estavam na fila esperam, e voltam a ser pegas quando a janela libera ou o teto sobe. Mudar o teto

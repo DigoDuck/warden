@@ -94,6 +94,32 @@ describe("TaskDetail", () => {
     }
   });
 
+  it("links the two attempts of an escalation and names the strategy", async () => {
+    routeFetch({
+      [`/tasks/${TASK_ID}`]: [
+        task({
+          routing_strategy: "cheap_first_escalate",
+          experiment_id: "exp-1",
+          escalated_from: "first-id",
+          escalated_to: "second-id",
+        }),
+      ],
+    });
+    renderAt(`/tasks/${TASK_ID}`);
+    const meta = within(await screen.findByRole("complementary", { name: "Task details" }));
+    expect(meta.getByText("Cheap first, then escalate")).toBeInTheDocument();
+    expect(meta.getByText("exp-1")).toBeInTheDocument();
+    expect(meta.getByRole("link", { name: "first-id" })).toHaveAttribute("href", "/tasks/first-id");
+    expect(meta.getByRole("link", { name: "second-id" })).toHaveAttribute("href", "/tasks/second-id");
+  });
+
+  it("says nothing about routing for a task that asked for none", async () => {
+    routeFetch({ [`/tasks/${TASK_ID}`]: [task()] });
+    renderAt(`/tasks/${TASK_ID}`);
+    const meta = within(await screen.findByRole("complementary", { name: "Task details" }));
+    expect(meta.queryByText(/strategy|escalat|experiment/i)).not.toBeInTheDocument();
+  });
+
   it("cuts a long title", async () => {
     routeFetch({ [`/tasks/${TASK_ID}`]: [task({ spec: "a".repeat(200) })] });
     renderAt(`/tasks/${TASK_ID}`);

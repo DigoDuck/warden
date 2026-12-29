@@ -215,6 +215,11 @@ export function Tasks() {
                     <Link className="line-clamp-2 break-words" to={`/tasks/${encodeURIComponent(task.id)}`}>
                       {task.spec}
                     </Link>
+                    {task.escalated_from && (
+                      <Link className="text-xs" to={`/tasks/${encodeURIComponent(task.escalated_from)}`}>
+                        Escalated from a cheaper attempt
+                      </Link>
+                    )}
                   </Td>
                   <Td>
                     <StatusBadge status={task.status} />

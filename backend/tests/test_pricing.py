@@ -67,6 +67,25 @@ def test_opus_5_5_cache_reads_cost_their_own_rate() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("usage", "cost"),
+    [
+        # Up to 100 000 tokens of prompt: $0.10 in, $0.50 out per 1M.
+        (Usage(input_tokens=100_000, output_tokens=10_000), "0.015000"),
+        # One token over and the whole call moves to $0.50 and $2.50, the output included.
+        (Usage(input_tokens=100_001, output_tokens=10_000), "0.075000"),
+        # What was read from the cache counts as prompt, and is billed at 10% of the new price.
+        (Usage(input_tokens=1_000, cache_read_input_tokens=100_000), "0.005500"),
+        # So does what was written to it, at 125%.
+        (Usage(input_tokens=1_000, cache_creation_input_tokens=100_000), "0.063000"),
+        # A long answer is not a long prompt.
+        (Usage(input_tokens=1_000, output_tokens=120_000), "0.060100"),
+    ],
+)
+def test_haiku_5_5_costs_five_times_more_over_a_long_prompt(usage: Usage, cost: str) -> None:
+    assert cost_usd("claude-haiku-5-5", usage) == Decimal(cost)
+
+
 def test_a_priced_response_model_is_billed_at_its_own_price() -> None:
     assert billed_model("claude-sonnet-5", "claude-opus-5-5") == "claude-sonnet-5"
 

@@ -9,6 +9,8 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from warden.providers.router import RoutingStrategy
+
 
 class BudgetIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -33,6 +35,10 @@ class TaskCreate(BaseModel):
     spec: str = Field(min_length=1, max_length=20_000)
     target_repo: str | None = Field(default=None, max_length=512)
     budget: BudgetIn | None = None
+    # How the control plane picks the model (ADR-041). Absent: the configured one.
+    routing_strategy: RoutingStrategy | None = None
+    # A label that groups tasks to compare. It names things in reports and URLs, so no spaces.
+    experiment_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
 
 
 class VerdictOut(BaseModel):
@@ -83,6 +89,12 @@ class TaskOut(BaseModel):
     # The OpenTelemetry trace id (32 hex) of the whole task, set by the worker's first claim
     # (ADR-033). None when tracing was off: the UI shows no link then.
     trace_id: str | None = None
+    routing_strategy: RoutingStrategy | None = None
+    experiment_id: str | None = None
+    # The two attempts of an escalation (ADR-041): the cheaper one this task follows, and the
+    # stronger one that follows this task.
+    escalated_from: uuid.UUID | None = None
+    escalated_to: uuid.UUID | None = None
 
 
 class TaskListItemOut(BaseModel):
@@ -101,6 +113,8 @@ class TaskListItemOut(BaseModel):
     finished_at: datetime | None
     cost_usd: Decimal
     trace_id: str | None
+    # Without it the two attempts of an escalation are two rows with the same text.
+    escalated_from: uuid.UUID | None
 
 
 class TaskSummaryOut(BaseModel):

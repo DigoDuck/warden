@@ -88,6 +88,9 @@ async def enqueue(
     idempotency_key: str,
     target_repo: str | None = None,
     budget: dict[str, object] | None = None,
+    routing_strategy: str | None = None,
+    experiment_id: str | None = None,
+    escalated_from: UUID | None = None,
 ) -> Task:
     """Add a task, or return the one that already exists for this key.
 
@@ -103,6 +106,9 @@ async def enqueue(
             idempotency_key=idempotency_key,
             target_repo=target_repo,
             budget=budget or {},
+            routing_strategy=routing_strategy,
+            experiment_id=experiment_id,
+            escalated_from=escalated_from,
             status="QUEUED",
         )
         .on_conflict_do_nothing(index_elements=["idempotency_key"])

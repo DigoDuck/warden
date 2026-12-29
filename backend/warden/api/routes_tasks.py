@@ -15,7 +15,7 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
@@ -54,6 +54,7 @@ from warden.models import (
     TaskEvent,
     Verdict,
 )
+from warden.providers.router import RoutingStrategy
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -142,6 +143,10 @@ async def _to_task_out(session: AsyncSession, task: Task) -> TaskOut:
         summary=str(summary) if summary is not None else None,
         plan=PlanOut.model_validate(plan) if plan else None,
         trace_id=task.trace_id,
+        routing_strategy=cast(RoutingStrategy | None, task.routing_strategy),
+        experiment_id=task.experiment_id,
+        escalated_from=task.escalated_from,
+        escalated_to=await session.scalar(select(Task.id).where(Task.escalated_from == task.id)),
         verdict=(
             VerdictOut(
                 passed=verdict.passed,
@@ -248,6 +253,7 @@ async def list_tasks(
                 finished_at=row.finished_at,
                 cost_usd=costs.get(row.id, Decimal(0)),
                 trace_id=row.trace_id,
+                escalated_from=row.escalated_from,
             )
             for row in rows
         ],
@@ -274,6 +280,8 @@ async def submit_task(
         idempotency_key=idempotency_key,
         target_repo=body.target_repo,
         budget=budget,
+        routing_strategy=body.routing_strategy,
+        experiment_id=body.experiment_id,
     )
 
     # The unique index on `idempotency_key` is global, not per user, so enqueue() hands back
