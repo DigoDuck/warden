@@ -2,7 +2,7 @@ import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { CheckCircle, ChevronDown, ChevronRight, ShieldX } from "lucide-react";
 import { type FormEvent, Fragment, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ApiError, apiFetch } from "../api/client";
+import { ApiError, apiFetch, missingScope } from "../api/client";
 import type { AuditEntryOut, AuditListOut, AuditVerifyOut } from "../api/types";
 import {
   Button,
@@ -291,7 +291,7 @@ export function Audit() {
       {query.isError &&
         !query.data &&
         (statusOf(query.error) === 403 ? (
-          <ForbiddenState scope="audit:read" />
+          <ForbiddenState scope={missingScope(query.error) ?? "audit:read"} />
         ) : (
           <ErrorState
             message="Could not load the audit log."

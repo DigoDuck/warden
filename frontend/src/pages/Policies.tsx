@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CircleAlert, Crosshair } from "lucide-react";
 import { type FormEvent, useId, useRef, useState } from "react";
-import { ApiError, apiFetch } from "../api/client";
+import { ApiError, apiFetch, missingScope } from "../api/client";
 import type { Decision, HTTPValidationError, PolicyOut, PolicySimulateIn } from "../api/types";
 import { EffectBadge } from "../components/EffectBadge";
 import {
@@ -313,7 +313,7 @@ export function Policies() {
       {query.isError &&
         !policy &&
         (status === 403 ? (
-          <ForbiddenState scope="policies:read" />
+          <ForbiddenState scope={missingScope(query.error) ?? "policies:read"} />
         ) : (
           <ErrorState message="Could not load the policy." status={status} onRetry={() => query.refetch()} />
         ))}
