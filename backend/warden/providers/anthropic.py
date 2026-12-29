@@ -40,9 +40,8 @@ DEFAULT_MODEL = "claude-opus-5-5"
 # intelligence-sensitive work; routing (week 8) is where a cheaper effort per call would live.
 DEFAULT_EFFORT: Final = "high"
 # What a routing strategy uses when it does not need the default model (ADR-041).
-DEFAULT_CHEAP_MODEL: Final = "claude-haiku-4-5"
-# Models older than the parameter answer 400 to it. Without `thinking` they also run without any,
-# which is their default and is left alone.
+DEFAULT_CHEAP_MODEL: Final = "claude-haiku-5-5"
+# Priced, so startup accepts them, but older than the parameter: they answer 400 to it.
 _WITHOUT_EFFORT: Final = frozenset({"claude-haiku-4-5"})
 # The SDK's own retries (three attempts in total) are the only retries a model call gets: the
 # control plane never retries (ADR-035). Pinned here, and passed by the factory, so that premise

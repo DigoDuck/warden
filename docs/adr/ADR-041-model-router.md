@@ -7,7 +7,7 @@
 A trilha 2.3 de `docs/plano-finalizacao.md` pede três estratégias (briefing §18) para que a 2.4 as
 compare por custo por tarefa concluída. Até aqui toda tarefa rodava em `WARDEN_MODEL`. O dono do
 projeto decidiu quatro pontos em 2026-12-29: a escalada é uma segunda tarefa, o reviewer é sempre o
-modelo forte, o par é `claude-opus-5-5` e `claude-haiku-4-5`, e a segunda tentativa recebe só o que
+modelo forte, o par é `claude-opus-5-5` e `claude-haiku-5-5`, e a segunda tentativa recebe só o que
 sobrou do orçamento da primeira.
 
 ## Decisão
@@ -43,8 +43,15 @@ Sem saldo não há segunda tentativa, e o motivo diz isso.
 
 ## Consequências
 
+- **O Haiku 5.5 tem dois preços, e a tabela passou a guardar os dois.** Até 100 mil tokens de prompt
+  ele custa US$ 0,10 de entrada e US$ 0,50 de saída por milhão; acima disso, a chamada inteira custa
+  cinco vezes mais. O prompt conta também o que veio do cache. Conferido na página oficial de preços
+  em 2026-12-29. Um preço só publicaria até um quinto do custo real de uma conversa longa.
 - `effort` só vai para quem aceita. O Haiku 4.5 responde 400 a esse parâmetro, que o adapter mandava
-  sempre: sem a exceção, toda tarefa barata falharia na primeira chamada.
+  sempre. Ele não é o padrão, mas tem preço na tabela, então a partida o aceita em
+  `WARDEN_CHEAP_MODEL`.
+- O Haiku 5.5 roda em `effort: high`, como os outros. O padrão dele é `medium`, que seria mais barato;
+  manter igual deixa o modelo como única variável do experimento.
 - `openai_compat` tem um modelo só, porque só um preço pode ser declarado (ADR-040). Ali as três
   estratégias dão no mesmo, e `WARDEN_CHEAP_MODEL` é recusado na partida.
 - As duas tentativas são duas linhas em `tasks`. Contar linhas conta a primeira como falha mesmo
@@ -58,12 +65,17 @@ Sem saldo não há segunda tentativa, e o motivo diz isso.
 
 - **O modelo barato que esgota iterações ou orçamento não escala**, porque não chega à verificação.
   Isso pode pesar contra a estratégia no experimento. Medir na 2.4 antes de ampliar o gatilho.
+- **Uma recusa de segurança do modelo barato também não escala.** O Haiku 5.5 tem classificadores que
+  podem recusar um pedido legítimo, e a tarefa termina `FAILED` sem segunda tentativa.
 - A heurística erra. Nas dez issues de `coding_v1` ela marca só a 07 como complexa, e os limites
   foram calibrados nessas mesmas dez: elas não servem de prova de que ela generaliza.
 - Nada aqui rodou contra a API real. O 400 do `effort` vem da documentação, não de uma chamada.
 
 ## Alternativas descartadas
 
+- **`claude-haiku-4-5` como barato.** Foi a primeira escolha. Custa por token dez vezes mais que o 5.5
+  até 100 mil tokens de prompt e o dobro acima disso, e é da geração anterior. O 5.5 conta cerca de
+  30% mais tokens no mesmo texto, então a diferença real é um pouco menor.
 - **Refazer dentro da mesma tarefa.** Pouparia uma linha na lista, mas o replay, a evidência única por
   tipo e o veredito único por tarefa supõem uma tentativa só.
 - **Pedir a um modelo que classifique a tarefa.** Custa uma chamada, varia entre execuções e não se

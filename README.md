@@ -76,7 +76,7 @@ Chave inválida não aciona o fallback ([ADR-011](docs/adr/ADR-011-provider-fall
 **Qual modelo faz a tarefa.** `POST /tasks` aceita `routing_strategy`: `frontier_always` (sempre o
 `WARDEN_MODEL`, igual a não pedir nada), `capability_based` (o mais barato para tarefa simples) ou
 `cheap_first_escalate` (o mais barato primeiro; se a verificação falhar, uma segunda tarefa, ligada à
-primeira, vai para o forte com o orçamento que sobrou). O barato é o `claude-haiku-4-5`, ou o que
+primeira, vai para o forte com o orçamento que sobrou). O barato é o `claude-haiku-5-5`, ou o que
 estiver em `WARDEN_CHEAP_MODEL`. Quem revisa é sempre o forte
 ([ADR-041](docs/adr/ADR-041-model-router.md)).
 
