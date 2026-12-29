@@ -4,10 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Approvals } from "../pages/Approvals";
-import { Settings } from "../pages/Settings";
 import { SubmitTask } from "../pages/SubmitTask";
 import { TaskDetail } from "../pages/TaskDetail";
 import { Tasks } from "../pages/Tasks";
+import { clearToken, getToken, setToken } from "../api/token";
+import { ADMIN, json, USER } from "../test/session";
 import { AppShell, NAV_GROUPS } from "./AppShell";
 import { ToastProvider } from "./ui";
 
@@ -15,8 +16,22 @@ function Broken(): never {
   throw new Error("boom");
 }
 
+const WORKER = { ...ADMIN, role: "worker", scopes: ADMIN.scopes.filter((s) => s !== "users:manage" && s !== "admin") };
+
+/** `GET /me` answers `me`; every other call answers `rest`. */
+function backend(me: unknown, rest: (url: string) => Promise<Response> = async () => json([])) {
+  vi.mocked(fetch).mockImplementation(async (url) => (String(url).endsWith("/me") ? json(me) : rest(String(url))));
+}
+
+const calls = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+const desktopNav = () => screen.getAllByRole("navigation", { name: "Main" }).at(-1)!;
+const hrefs = (list: string) =>
+  within(within(desktopNav()).getByRole("list", { name: list }))
+    .getAllByRole("link")
+    .map((a) => a.getAttribute("href"));
+
 function renderShell() {
-  const client = new QueryClient();
+  client = new QueryClient();
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/"]}>
@@ -26,18 +41,24 @@ function renderShell() {
             <Route path="/tasks/new" element={<h1>Page B</h1>} />
             <Route path="/metrics" element={<Broken />} />
           </Route>
+          <Route path="/login" element={<h1>Login screen</h1>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
+let client: QueryClient;
+
 describe("AppShell", () => {
   beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("[]", { status: 200 })));
+    setToken("tok");
+    vi.stubGlobal("fetch", vi.fn());
+    backend(ADMIN);
   });
 
   afterEach(() => {
+    clearToken();
     vi.unstubAllGlobals();
   });
 
@@ -59,19 +80,61 @@ describe("AppShell", () => {
     expect(heading).toHaveFocus();
   });
 
-  it("groups the navigation under visible labels, with New task and Settings outside them", () => {
+  it("groups the navigation under visible labels, with New task outside them", async () => {
     renderShell();
-    const nav = screen.getAllByRole("navigation", { name: "Main" }).at(-1)!;
-    const operate = within(nav).getByRole("list", { name: "Operate" });
-    expect(within(operate).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/", "/approvals"]);
-    const govern = within(nav).getByRole("list", { name: "Govern" });
-    expect(within(govern).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/policies", "/audit", "/metrics"]);
-    expect(within(nav).getByRole("link", { name: "New task" })).toHaveAttribute("href", "/tasks/new");
-    expect(within(nav).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
+    await within(desktopNav()).findByRole("link", { name: "Users" });
+    expect(hrefs("Operate")).toEqual(["/", "/approvals"]);
+    expect(hrefs("Govern")).toEqual(["/policies", "/audit", "/metrics", "/users"]);
+    expect(within(desktopNav()).getByRole("link", { name: "New task" })).toHaveAttribute("href", "/tasks/new");
+    expect(within(desktopNav()).queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
     expect(NAV_GROUPS.map((g) => g.label)).toEqual(["Operate", "Govern"]);
   });
 
-  it("marks the current destination with aria-current", () => {
+  it("offers a worker approvals and audit but not user management", async () => {
+    backend(WORKER);
+    renderShell();
+    await within(desktopNav()).findByRole("link", { name: "Audit" });
+    expect(hrefs("Govern")).toEqual(["/policies", "/audit", "/metrics"]);
+    expect(within(desktopNav()).getByRole("link", { name: "Approvals" })).toBeInTheDocument();
+  });
+
+  it("hides what a user role cannot open, and never polls approvals for them", async () => {
+    backend(USER);
+    renderShell();
+    await screen.findAllByText("bob@example.com");
+    expect(hrefs("Operate")).toEqual(["/"]);
+    expect(hrefs("Govern")).toEqual(["/policies", "/metrics"]);
+    expect(calls().filter((url) => url.includes("/approvals"))).toEqual([]);
+  });
+
+  it("shows who is signed in, in the sidebar and in the small-screen menu", async () => {
+    renderShell();
+    const emails = await screen.findAllByText("ada@example.com");
+    expect(emails).toHaveLength(2);
+    expect(emails[0]).toHaveAttribute("title", "ada@example.com");
+    expect(screen.getAllByText("admin")).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Sign out" })).toHaveLength(2);
+  });
+
+  it.each([
+    ["succeeds", async () => new Response(null, { status: 204 })],
+    ["answers 500", async () => json({}, 500)],
+    ["cannot be sent", async () => Promise.reject(new TypeError("offline"))],
+  ])("signs out when the logout request %s", async (_name, logout) => {
+    backend(ADMIN, async (url) => (url.endsWith("/auth/logout") ? logout() : json([])));
+    renderShell();
+    await screen.findAllByText("ada@example.com");
+
+    await userEvent.click(screen.getAllByRole("button", { name: "Sign out" }).at(-1)!);
+
+    expect(await screen.findByRole("heading", { name: "Login screen" })).toBeInTheDocument();
+    expect(getToken()).toBeNull();
+    expect(client.getQueryCache().getAll()).toHaveLength(0);
+    const [, init] = vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/auth/logout")!;
+    expect(init?.method).toBe("POST");
+  });
+
+  it("marks the current destination with aria-current", async () => {
     renderShell();
     for (const link of screen.getAllByRole("link", { name: "Tasks" })) {
       expect(link).toHaveAttribute("aria-current", "page");
@@ -115,10 +178,7 @@ describe("AppShell", () => {
   });
 
   it("gives the pending-approvals badge its accessible name via visually-hidden text", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response(JSON.stringify([{ id: "1" }, { id: "2" }]), { status: 200 })),
-    );
+    backend(ADMIN, async () => json([{ id: "1" }, { id: "2" }]));
     renderShell();
 
     // Rendered twice (mobile menu copy + desktop nav copy of NavItems), same as every other
@@ -138,7 +198,6 @@ describe("AppShell", () => {
     ["/tasks/new", <SubmitTask />],
     ["/tasks/:id", <TaskDetail />],
     ["/approvals", <Approvals />],
-    ["/settings", <Settings />],
   ])("renders exactly one main landmark on %s", (path, page) => {
     // Never resolves: every page stays in its first render, which is all this looks at.
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
