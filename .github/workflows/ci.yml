@@ -151,6 +151,56 @@ jobs:
 
       - run: npm test --prefix frontend -- --run
 
+  # Phase 1, track 1.8: sign in, submit, see the denial, approve, finish, in a real browser
+  # against real processes (frontend/e2e/stack.py), plus an axe pass over every screen. A job
+  # of its own for the same reason as `behavioral-evals`: it drops and recreates a database
+  # and counts on the sandbox, so it must not share a Postgres with `backend`.
+  e2e:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: warden
+          POSTGRES_PASSWORD: warden
+          POSTGRES_DB: warden
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U warden -d warden"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://warden:warden@localhost:5434/warden
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: uv sync --directory backend --locked
+
+      - run: npm ci --prefix frontend
+
+      # The browser the pinned @playwright/test expects, with its system libraries.
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+
+      # `make e2e` builds the sandbox image first: the worker runs lint, types and tests in it.
+      - run: make e2e
+
   target-repo:
     runs-on: ubuntu-latest
 

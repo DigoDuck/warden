@@ -53,3 +53,7 @@ Thumbs.db
 .impeccable/
 docs/superpowers/
 estudos/
+
+# Playwright output (frontend/e2e)
+frontend/test-results/
+frontend/playwright-report/
