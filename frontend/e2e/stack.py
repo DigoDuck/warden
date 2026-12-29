@@ -23,12 +23,12 @@ HERE = pathlib.Path(__file__).resolve().parent
 BACKEND = HERE.parents[1] / "backend"
 sys.path.insert(0, str(BACKEND))
 
-from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import create_async_engine  # noqa: E402
-from tests.fake_github import FakeGitHub, FakeGitHubServer  # noqa: E402
 
+from alembic import command  # noqa: E402
+from tests.fake_github import FakeGitHub, FakeGitHubServer  # noqa: E402
 from warden.config import get_settings  # noqa: E402
 from warden.db import make_engine, make_session_factory, with_database  # noqa: E402
 from warden.identity import accounts  # noqa: E402

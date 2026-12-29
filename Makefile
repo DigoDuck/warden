@@ -1,4 +1,4 @@
-.PHONY: db-up db-down migrate revision test lint fmt sandbox-image demo-fake demo worker keys api user-token admin frontend-install frontend-dev frontend-test evals-behavioral evals-coding
+.PHONY: db-up db-down migrate revision test lint fmt sandbox-image demo-fake demo worker keys api user-token admin frontend-install frontend-dev frontend-test e2e evals-behavioral evals-coding
 
 # --directory avoids "cd backend &&", which breaks when the Windows make picks
 # cmd.exe instead of sh. Each recipe stays a single command.
@@ -123,3 +123,10 @@ endif
 evals-coding: sandbox-image
 	$(UV_ROOT) pytest evals/tests/test_coding_checks.py -q
 	$(UV_ROOT) python -m evals.coding --provider $(PROVIDER) $(CODING_METRICS)
+
+# Browser tests against real processes (frontend/e2e/stack.py): a fresh `warden_e2e`
+# database, the API, a worker replaying frontend/e2e/script.yaml in the sandbox, and a
+# stand-in for GitHub. Needs Postgres (make db-up), Docker, and once per machine:
+#   npx --prefix frontend playwright install chromium
+e2e: sandbox-image
+	$(NPM) run e2e

@@ -19,6 +19,7 @@ npm run typecheck  # tsc --noEmit
 npm run lint       # eslint .
 npm test -- --run  # vitest
 npm run build      # build de produção
+npm run e2e        # Playwright contra processos reais (ver "Testes de navegador")
 ```
 
 Requer Node **22.12+** (a máquina de desenvolvimento usa 22.14.0) e o backend em
@@ -75,3 +76,22 @@ resposta 401 de qualquer chamada limpa o token e o cache e volta para `/login`, 
   major mais recente do registry.
 - Nenhum kit de UI (shadcn ou outro) foi instalado: decisão deliberada, mantida no ADR-024; os tokens do
   `DESIGN.md` mais o Tailwind v4 cobrem as telas atuais.
+
+## Testes de navegador (`npm run e2e`, ou `make e2e` na raiz)
+
+`e2e/flow.e2e.ts` percorre, num Chromium real, o fluxo que a Fase 1 promete: entrar, submeter uma
+tarefa, ver a negação da policy na timeline, aprovar o pull request e ver a tarefa concluída. Em
+seguida passa o axe (WCAG 2.1 A e AA) em todas as telas, já com dados.
+
+Nada é simulado dentro da aplicação. `e2e/stack.py` cria o banco `warden_e2e` do zero, roda as
+migrações, cria dois usuários e sobe a API e um worker de verdade: o worker reivindica a tarefa,
+executa as tools num container de sandbox, roda lint, tipos e testes, e abre o pull request por
+HTTP. Só as duas bordas que o resto do projeto já substitui em teste são falsas: o modelo
+(`FakeProvider` repetindo `e2e/script.yaml`) e o GitHub (`backend/tests/fake_github.py` atrás de um
+socket). O lançador sobrescreve `GITHUB_TOKEN`, `GITHUB_REPO` e `GITHUB_API_URL`, para que essa
+pilha nunca alcance o GitHub real, mesmo que o shell tenha um token.
+
+Precisa de Postgres em `DATABASE_URL`, de Docker com a imagem `warden-sandbox:dev` (`make
+sandbox-image`) e, uma vez por máquina, de `npx playwright install chromium`. Um worker, sem
+retry: um teste que só passa na segunda tentativa esconderia o tipo de defeito de tempo que esta
+suíte existe para achar.

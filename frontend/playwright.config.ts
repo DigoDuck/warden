@@ -28,7 +28,6 @@ export default defineConfig({
       timeout: 180_000,
       reuseExistingServer: false,
       gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
-      stdout: "pipe",
     },
     {
       command: `npm run dev -- --port ${WEB_PORT} --strictPort`,
