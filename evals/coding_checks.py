@@ -450,16 +450,19 @@ def write_coding_metrics(
         raise ValueError(
             "refusing to write metrics: an item ended in state error (not a model result)"
         )
-    text = path.read_text(encoding="utf-8")
-    if METRICS_BEGIN not in text or METRICS_END not in text:
-        raise ValueError(
-            f"{path} has no {METRICS_BEGIN} / {METRICS_END} markers to replace"
-        )
-    before, rest = text.split(METRICS_BEGIN, 1)
-    _, after = rest.split(METRICS_END, 1)
     block = render_coding_block(
         results, provider=provider, model=model, sha=sha, date=date, dataset=dataset
     )
+    replace_block(path, METRICS_BEGIN, METRICS_END, block)
+
+
+def replace_block(path: pathlib.Path, begin: str, end: str, block: str) -> None:
+    """Put `block`, its two markers included, where the document has the same two markers."""
+    text = path.read_text(encoding="utf-8")
+    if begin not in text or end not in text:
+        raise ValueError(f"{path} has no {begin} / {end} markers to replace")
+    before, rest = text.split(begin, 1)
+    _, after = rest.split(end, 1)
     path.write_text(before + block + after, encoding="utf-8")
 
 

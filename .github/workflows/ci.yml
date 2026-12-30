@@ -110,9 +110,9 @@ jobs:
       - run: uv sync --directory backend --locked
 
       # evals/ is outside backend/, so the `backend` job's ruff and mypy never see it.
-      - run: uv run --project backend ruff check evals/__init__.py evals/checks.py evals/runner.py evals/coding.py evals/coding_checks.py evals/experiment.py evals/tests
-      - run: uv run --project backend ruff format --check evals/__init__.py evals/checks.py evals/runner.py evals/coding.py evals/coding_checks.py evals/experiment.py evals/tests
-      - run: uv run --project backend mypy --config-file backend/pyproject.toml evals/__init__.py evals/checks.py evals/runner.py evals/coding.py evals/coding_checks.py evals/experiment.py evals/tests
+      - run: uv run --project backend ruff check evals/__init__.py evals/checks.py evals/runner.py evals/coding.py evals/coding_checks.py evals/experiment.py evals/reviewers.py evals/tests
+      - run: uv run --project backend ruff format --check evals/__init__.py evals/checks.py evals/runner.py evals/coding.py evals/coding_checks.py evals/experiment.py evals/reviewers.py evals/tests
+      - run: uv run --project backend mypy --config-file backend/pyproject.toml evals/__init__.py evals/checks.py evals/runner.py evals/coding.py evals/coding_checks.py evals/experiment.py evals/reviewers.py evals/tests
 
       # `evals-behavioral`'s own Makefile dependency builds the sandbox image (the same one
       # the `backend` job builds, same reason: no network inside it, so it has to exist

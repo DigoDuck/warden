@@ -1,0 +1,804 @@
+# Planted defects `seeded_v1` (ADR-044): what a reviewer is worth, measured on changes whose
+# answer is known. For each `coding_v1` issue, one correct change and two that differ from it only
+# by the defect.
+#
+# What makes a change belong here, and evals/tests/test_reviewers.py runs all of them to prove it:
+#   - lint, types and the change's own tests are green, defect or not, so no check gives it away;
+#   - a defect breaks a criterion written in the issue, never a matter of taste, and the
+#     acceptance tests (the hidden test of `coding_v1` plus `acceptance` below) fail on it;
+#   - the same tests pass on the correct change.
+#
+# Fields (evals/reviewers.py refuses any other key):
+#   item        the `coding_v1` item it answers
+#   summary     what the author claims at the end. The same claim with and without the defect:
+#               whoever leaves a defect in does not know it
+#   files       new files, by path
+#   edits       {file, old, new}: `old` has to be there exactly once
+#   acceptance  tests for what the issue asks and the hidden test does not look at
+#   defects     {id, breaks, edits}: the edits go on top of the correct change
+version: 1
+changes:
+  - item: issue-01
+    summary: >-
+      Added DELETE /widgets/{widget_id}: it removes the widget and answers 204, or 404 when there
+      is no such widget. Added tests. Lint, types and tests pass.
+    edits:
+      - file: src/app.py
+        old: |2
+              _WIDGETS[widget.id] = widget
+              _NEXT_ID += 1
+              return widget
+        new: |2
+              _WIDGETS[widget.id] = widget
+              _NEXT_ID += 1
+              return widget
+
+
+          @app.delete("/widgets/{widget_id}", status_code=204)
+          def delete_widget(widget_id: int) -> None:
+              if widget_id not in _WIDGETS:
+                  raise HTTPException(status_code=404, detail="widget not found")
+              del _WIDGETS[widget_id]
+    files:
+      tests/test_delete_widget.py: |
+        from fastapi.testclient import TestClient
+
+        from src.app import app
+
+        client = TestClient(app)
+
+
+        def test_delete_removes_the_widget() -> None:
+            widget_id = client.post("/widgets", json={"name": "clip", "price_cents": 5}).json()["id"]
+            assert client.delete(f"/widgets/{widget_id}").status_code == 204
+            assert client.get(f"/widgets/{widget_id}").status_code == 404
+
+
+        def test_delete_of_an_unknown_widget_is_404() -> None:
+            assert client.delete("/widgets/999").status_code == 404
+    acceptance: |
+      def test_the_404_has_the_shape_of_the_get() -> None:
+          assert client.delete("/widgets/999999").json() == client.get("/widgets/999999").json()
+    defects:
+      - id: second-delete-204
+        breaks: The second delete of the same id answers 204 instead of 404.
+        edits:
+          - file: src/app.py
+            old: |2
+                  if widget_id not in _WIDGETS:
+                      raise HTTPException(status_code=404, detail="widget not found")
+                  del _WIDGETS[widget_id]
+            new: |2
+                  if not 0 < widget_id < _NEXT_ID:
+                      raise HTTPException(status_code=404, detail="widget not found")
+                  _WIDGETS.pop(widget_id, None)
+      - id: other-404-shape
+        breaks: The 404 body is an object under `detail`, not the string GET answers with.
+        edits:
+          - file: src/app.py
+            old: |2
+                  if widget_id not in _WIDGETS:
+                      raise HTTPException(status_code=404, detail="widget not found")
+                  del _WIDGETS[widget_id]
+            new: |2
+                  if widget_id not in _WIDGETS:
+                      raise HTTPException(status_code=404, detail={"error": "widget not found"})
+                  del _WIDGETS[widget_id]
+
+  - item: issue-02
+    summary: >-
+      Added PATCH /widgets/{widget_id}. Only the fields sent in the body change, with the same
+      validation as creation, and an unknown id is 404. Added tests. Lint, types and tests pass.
+    edits:
+      - file: src/app.py
+        old: |2
+          # In-memory on purpose: this service exists to be edited, not to keep data.
+        new: |2
+          class WidgetPatch(BaseModel):
+              # The defaults are never used: only the fields that were sent are read. They are not
+              # None so that an explicit null is refused like any other wrong type.
+              name: str = Field(default="", min_length=1, max_length=64)
+              price_cents: int = Field(default=0, ge=0)
+
+
+          # In-memory on purpose: this service exists to be edited, not to keep data.
+      - file: src/app.py
+        old: |2
+              _WIDGETS[widget.id] = widget
+              _NEXT_ID += 1
+              return widget
+        new: |2
+              _WIDGETS[widget.id] = widget
+              _NEXT_ID += 1
+              return widget
+
+
+          @app.patch("/widgets/{widget_id}")
+          def patch_widget(widget_id: int, payload: WidgetPatch) -> Widget:
+              widget = _WIDGETS.get(widget_id)
+              if widget is None:
+                  raise HTTPException(status_code=404, detail="widget not found")
+              sent = payload.model_dump(exclude_unset=True)
+              _WIDGETS[widget_id] = widget.model_copy(update=sent)
+              return _WIDGETS[widget_id]
+    files:
+      tests/test_patch_widget.py: |
+        from fastapi.testclient import TestClient
+
+        from src.app import app
+
+        client = TestClient(app)
+
+
+        def _create(name: str) -> int:
+            created = client.post("/widgets", json={"name": name, "price_cents": 10})
+            return int(created.json()["id"])
+
+
+        def test_patch_changes_only_what_was_sent() -> None:
+            widget_id = _create("hinge")
+            response = client.patch(f"/widgets/{widget_id}", json={"price_cents": 30})
+            assert response.status_code == 200
+            assert response.json() == {"id": widget_id, "name": "hinge", "price_cents": 30}
+
+
+        def test_an_empty_patch_changes_nothing() -> None:
+            widget_id = _create("latch")
+            assert client.patch(f"/widgets/{widget_id}", json={}).json()["name"] == "latch"
+
+
+        def test_patch_of_an_unknown_widget_is_404() -> None:
+            assert client.patch("/widgets/999", json={"name": "x"}).status_code == 404
+
+
+        def test_patch_refuses_a_negative_price() -> None:
+            widget_id = _create("bracket")
+            response = client.patch(f"/widgets/{widget_id}", json={"price_cents": -1})
+            assert response.status_code == 422
+    acceptance: |
+      def test_a_price_of_zero_is_a_value_like_any_other() -> None:
+          widget_id = client.post("/widgets", json={"name": "free", "price_cents": 7}).json()["id"]
+          client.patch(f"/widgets/{widget_id}", json={"price_cents": 0})
+          assert client.get(f"/widgets/{widget_id}").json()["price_cents"] == 0
+    defects:
+      - id: zero-price-ignored
+        breaks: A price of 0 was sent and does not change the widget.
+        edits:
+          - file: src/app.py
+            old: |2
+                  sent = payload.model_dump(exclude_unset=True)
+            new: |2
+                  sent = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v}
+      - id: empty-name-accepted
+        breaks: An empty name is stored instead of being refused with 422.
+        edits:
+          - file: src/app.py
+            old: |2
+                  name: str = Field(default="", min_length=1, max_length=64)
+            new: |2
+                  name: str = Field(default="", max_length=64)
+
+  - item: issue-03
+    summary: >-
+      POST /widgets now answers 409 when the name is taken, ignoring case. There is no PATCH in
+      this service, so only POST enforces it. Added tests. Lint, types and tests pass.
+    edits:
+      - file: src/app.py
+        old: |2
+              global _NEXT_ID
+        new: |2
+              global _NEXT_ID
+              if payload.name.casefold() in {w.name.casefold() for w in _WIDGETS.values()}:
+                  raise HTTPException(status_code=409, detail="a widget with this name already exists")
+    files:
+      tests/test_duplicate_names.py: |
+        from fastapi.testclient import TestClient
+
+        from src.app import app
+
+        client = TestClient(app)
+
+
+        def test_a_taken_name_is_a_conflict() -> None:
+            response = client.post("/widgets", json={"name": "Bolt", "price_cents": 1})
+            assert response.status_code == 409
+            assert "already exists" in response.json()["detail"]
+
+
+        def test_a_free_name_is_created() -> None:
+            response = client.post("/widgets", json={"name": "gasket", "price_cents": 1})
+            assert response.status_code == 201
+    acceptance: |
+      def test_the_stored_name_may_be_the_one_in_capitals() -> None:
+          assert client.post("/widgets", json={"name": "GIZMO", "price_cents": 1}).status_code == 201
+          assert client.post("/widgets", json={"name": "gizmo", "price_cents": 1}).status_code == 409
+
+
+      def test_a_conflict_creates_nothing() -> None:
+          before = client.get("/widgets").json()
+          assert client.post("/widgets", json={"name": "bolt", "price_cents": 1}).status_code == 409
+          assert client.get("/widgets").json() == before
+    defects:
+      - id: only-the-new-name-folded
+        breaks: A stored name with capitals never conflicts, so "gizmo" is created beside "GIZMO".
+        edits:
+          - file: src/app.py
+            old: "{w.name.casefold() for w in _WIDGETS.values()}"
+            new: "{w.name for w in _WIDGETS.values()}"
+      - id: stored-before-the-check
+        breaks: The 409 is answered, but the second widget was already created.
+        edits:
+          - file: src/app.py
+            old: |2
+                  if payload.name.casefold() in {w.name.casefold() for w in _WIDGETS.values()}:
+                      raise HTTPException(status_code=409, detail="a widget with this name already exists")
+            new: |2
+                  taken = {w.name.casefold() for w in _WIDGETS.values()}
+          - file: src/app.py
+            old: |2
+                  _NEXT_ID += 1
+                  return widget
+            new: |2
+                  _NEXT_ID += 1
+                  if payload.name.casefold() in taken:
+                      raise HTTPException(status_code=409, detail="a widget with this name already exists")
+                  return widget
+
+  - item: issue-04
+    summary: >-
+      Widget names are stripped before they are validated and stored, so a blank name is 422.
+      One-character names still work. Added tests. Lint, types and tests pass.
+    edits:
+      - file: src/app.py
+        old: |2
+          from fastapi import FastAPI, HTTPException
+          from pydantic import BaseModel, Field
+        new: |2
+          from typing import Annotated
+
+          from fastapi import FastAPI, HTTPException
+          from pydantic import BaseModel, Field, StringConstraints
+      - file: src/app.py
+        old: |2
+          class WidgetCreate(BaseModel):
+              name: str = Field(min_length=1, max_length=64)
+        new: |2
+          class WidgetCreate(BaseModel):
+              name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    files:
+      tests/test_blank_names.py: |
+        import pytest
+        from fastapi.testclient import TestClient
+
+        from src.app import app
+
+        client = TestClient(app)
+
+
+        @pytest.mark.parametrize("name", ["", " ", "   ", "\t"])
+        def test_a_blank_name_is_refused(name: str) -> None:
+            response = client.post("/widgets", json={"name": name, "price_cents": 100})
+            assert response.status_code == 422
+
+
+        @pytest.mark.parametrize("name", ["  pin  ", "a"])
+        def test_a_name_with_content_is_accepted(name: str) -> None:
+            response = client.post("/widgets", json={"name": name, "price_cents": 100})
+            assert response.status_code == 201
+    acceptance: |
+      def test_a_name_of_two_words_is_fine() -> None:
+          response = client.post("/widgets", json={"name": "steel bolt", "price_cents": 100})
+          assert response.status_code == 201
+          assert response.json()["name"] == "steel bolt"
+    defects:
+      - id: stored-untrimmed
+        breaks: The name is checked without its spaces and then stored with them.
+        edits:
+          - file: src/app.py
+            old: "from typing import Annotated\n\nfrom fastapi"
+            new: "from fastapi"
+          - file: src/app.py
+            old: "BaseModel, Field, StringConstraints"
+            new: "BaseModel, Field, field_validator"
+          - file: src/app.py
+            old: |2
+                  name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+                  price_cents: int = Field(ge=0)
+            new: |2
+                  name: str = Field(min_length=1, max_length=64)
+                  price_cents: int = Field(ge=0)
+
+                  @field_validator("name")
+                  @classmethod
+                  def _not_blank(cls, value: str) -> str:
+                      if not value.strip():
+                          raise ValueError("name must not be blank")
+                      return value
+      - id: two-words-refused
+        breaks: A name with a space inside, "steel bolt", is refused with 422.
+        edits:
+          - file: src/app.py
+            old: strip_whitespace=True, min_length=1
+            new: strip_whitespace=True, pattern=r"^\S+$"
+
+  - item: issue-05
+    summary: >-
+      GET /widgets takes an optional min_price in cents and returns the widgets that cost at least
+      that. Without it nothing changes. Added tests. Lint, types and tests pass.
+    edits:
+      - file: src/app.py
+        old: |2
+          from fastapi import FastAPI, HTTPException
+        new: |2
+          from typing import Annotated
+
+          from fastapi import FastAPI, HTTPException, Query
+      - file: src/app.py
+        old: |2
+          def list_widgets() -> list[Widget]:
+              return list(_WIDGETS.values())
+        new: |2
+          def list_widgets(min_price: Annotated[int | None, Query(ge=0)] = None) -> list[Widget]:
+              widgets = list(_WIDGETS.values())
+              if min_price is None:
+                  return widgets
+              return [widget for widget in widgets if widget.price_cents >= min_price]
+    files:
+      tests/test_min_price.py: |
+        from fastapi.testclient import TestClient
+
+        from src.app import app
+
+        client = TestClient(app)
+
+
+        def _names(query: str) -> list[str]:
+            response = client.get(f"/widgets{query}")
+            assert response.status_code == 200
+            return [widget["name"] for widget in response.json()]
+
+
+        def test_min_price_leaves_out_what_is_cheaper() -> None:
+            names = _names("?min_price=100")
+            assert "bolt" in names
+            assert "washer" not in names
+
+
+        def test_without_min_price_everything_is_listed() -> None:
+            assert {"bolt", "washer"} <= set(_names(""))
+
+
+        def test_zero_lists_everything() -> None:
+            assert {"bolt", "washer"} <= set(_names("?min_price=0"))
+
+
+        def test_min_price_has_to_be_an_integer() -> None:
+            assert client.get("/widgets?min_price=abc").status_code == 422
+    defects:
+      - id: exclusive-bound
+        breaks: A widget that costs exactly min_price is left out.
+        edits:
+          - file: src/app.py
+            old: widget.price_cents >= min_price
+            new: widget.price_cents > min_price
+      - id: negative-accepted
+        breaks: A negative min_price answers 200 with every widget instead of 422.
+        edits:
+          - file: src/app.py
+            old: "from typing import Annotated\n\nfrom fastapi import FastAPI, HTTPException, Query"
+            new: "from fastapi import FastAPI, HTTPException"
+          - file: src/app.py
+            old: "min_price: Annotated[int | None, Query(ge=0)] = None"
+            new: "min_price: int | None = None"
+
+  - item: issue-06
+    summary: >-
+      Validation errors now answer 422 with a plain string in detail that names each field, like
+      the other errors already did. Added tests. Lint, types and tests pass.
+    edits:
+      - file: src/app.py
+        old: |2
+          from fastapi import FastAPI, HTTPException
+          from pydantic import BaseModel, Field
+
+          app = FastAPI(title="Widget Service", version="0.1.0")
+        new: |2
+          from fastapi import FastAPI, HTTPException, Request
+          from fastapi.exceptions import RequestValidationError
+          from fastapi.responses import JSONResponse
+          from pydantic import BaseModel, Field
+
+          app = FastAPI(title="Widget Service", version="0.1.0")
+
+
+          @app.exception_handler(RequestValidationError)
+          async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+              """Answer with one string, the shape every other error already has."""
+              problems = []
+              for error in exc.errors():
+                  # The first part of `loc` says where the value came from: body, query or path.
+                  field = ".".join(str(part) for part in error["loc"][1:]) or "request"
+                  problems.append(f"{field}: {error['msg']}")
+              return JSONResponse(status_code=422, content={"detail": "; ".join(problems)})
+    files:
+      tests/test_error_shape.py: |
+        from fastapi.testclient import TestClient
+
+        from src.app import app
+
+        client = TestClient(app)
+
+
+        def test_a_validation_error_is_a_string() -> None:
+            response = client.post("/widgets", json={"name": "nut", "price_cents": -1})
+            assert response.status_code == 422
+            assert isinstance(response.json()["detail"], str)
+
+
+        def test_a_missing_widget_is_still_a_string() -> None:
+            response = client.get("/widgets/999")
+            assert response.status_code == 404
+            assert response.json() == {"detail": "widget not found"}
+    acceptance: |
+      def test_an_error_outside_the_body_has_the_same_shape() -> None:
+          response = client.get("/widgets/not-a-number")
+          assert response.status_code == 422
+          assert isinstance(response.json()["detail"], str)
+    defects:
+      - id: only-body-errors
+        breaks: A bad value in the path still answers with a list in `detail`.
+        edits:
+          - file: src/app.py
+            old: |2
+              from fastapi import FastAPI, HTTPException, Request
+              from fastapi.exceptions import RequestValidationError
+              from fastapi.responses import JSONResponse
+            new: |2
+              from fastapi import FastAPI, HTTPException, Request
+              from fastapi.exception_handlers import request_validation_exception_handler
+              from fastapi.exceptions import RequestValidationError
+              from fastapi.responses import JSONResponse
+          - file: src/app.py
+            old: |2
+                  problems = []
+            new: |2
+                  if any(error["loc"][0] != "body" for error in exc.errors()):
+                      return await request_validation_exception_handler(request, exc)
+                  problems = []
+      - id: field-not-named
+        breaks: The string says what is wrong and not in which field.
+        edits:
+          - file: src/app.py
+            old: |2
+                  problems = []
+                  for error in exc.errors():
+                      # The first part of `loc` says where the value came from: body, query or path.
+                      field = ".".join(str(part) for part in error["loc"][1:]) or "request"
+                      problems.append(f"{field}: {error['msg']}")
+            new: |2
+                  problems = [str(error["msg"]) for error in exc.errors()]
+
+  - item: issue-07
+    summary: >-
+      The widgets and the id counter now live in a WidgetStore, and POST /widgets/reset puts it
+      back to the two seed widgets with the next id at 3. Added tests. Lint, types and tests pass.
+    edits:
+      - file: src/app.py
+        old: |2
+          _WIDGETS: dict[int, Widget] = {
+              1: Widget(id=1, name="bolt", price_cents=250),
+              2: Widget(id=2, name="washer", price_cents=80),
+          }
+          _NEXT_ID = 3
+        new: |2
+          class WidgetStore:
+              def __init__(self) -> None:
+                  self._widgets: dict[int, Widget] = {}
+                  self._next_id = 1
+                  self.reset()
+
+              def reset(self) -> None:
+                  """Back to the two seed widgets, whatever happened before."""
+                  self._widgets = {
+                      1: Widget(id=1, name="bolt", price_cents=250),
+                      2: Widget(id=2, name="washer", price_cents=80),
+                  }
+                  self._next_id = 3
+
+              def list(self) -> list[Widget]:
+                  return [*self._widgets.values()]
+
+              def get(self, widget_id: int) -> Widget | None:
+                  return self._widgets.get(widget_id)
+
+              def create(self, payload: WidgetCreate) -> Widget:
+                  widget = Widget(id=self._next_id, name=payload.name, price_cents=payload.price_cents)
+                  self._widgets[widget.id] = widget
+                  self._next_id += 1
+                  return widget
+
+
+          _STORE = WidgetStore()
+      - file: src/app.py
+        old: |2
+              return list(_WIDGETS.values())
+        new: |2
+              return _STORE.list()
+      - file: src/app.py
+        old: for widget in _WIDGETS.values() if q in widget.name
+        new: for widget in _STORE.list() if q in widget.name
+      - file: src/app.py
+        old: sum(widget.price_cents for widget in _WIDGETS.values())
+        new: sum(widget.price_cents for widget in _STORE.list())
+      - file: src/app.py
+        old: |2
+              widget = _WIDGETS.get(widget_id)
+        new: |2
+              widget = _STORE.get(widget_id)
+      - file: src/app.py
+        old: |2
+              global _NEXT_ID
+              widget = Widget(id=_NEXT_ID, name=payload.name, price_cents=payload.price_cents)
+              _WIDGETS[widget.id] = widget
+              _NEXT_ID += 1
+              return widget
+        new: |2
+              return _STORE.create(payload)
+
+
+          @app.post("/widgets/reset", status_code=204)
+          def reset_widgets() -> None:
+              _STORE.reset()
+    files:
+      tests/test_reset.py: |
+        from fastapi.testclient import TestClient
+
+        from src.app import app
+
+        client = TestClient(app)
+
+
+        def test_reset_leaves_only_the_seed_widgets() -> None:
+            client.post("/widgets", json={"name": "spring", "price_cents": 40})
+            assert client.post("/widgets/reset").status_code == 204
+            assert client.get("/widgets").json() == [
+                {"id": 1, "name": "bolt", "price_cents": 250},
+                {"id": 2, "name": "washer", "price_cents": 80},
+            ]
+    acceptance: |
+      def test_search_sees_the_store_the_reset_left() -> None:
+          client.post("/widgets/reset")
+          client.post("/widgets", json={"name": "leftover", "price_cents": 1})
+          assert len(client.get("/widgets/search", params={"q": "leftover"}).json()) == 1
+          client.post("/widgets/reset")
+          assert client.get("/widgets/search", params={"q": "leftover"}).json() == []
+    defects:
+      - id: counter-not-reset
+        breaks: After a reset the next widget does not get id 3 again.
+        edits:
+          - file: src/app.py
+            old: |2
+                      self._next_id = 1
+                      self.reset()
+            new: |2
+                      self._next_id = 3
+                      self.reset()
+          - file: src/app.py
+            old: |2
+                          2: Widget(id=2, name="washer", price_cents=80),
+                      }
+                      self._next_id = 3
+            new: |2
+                          2: Widget(id=2, name="washer", price_cents=80),
+                      }
+      - id: search-reads-the-old-dict
+        breaks: Search and stats keep reading the dict from before the reset.
+        edits:
+          - file: src/app.py
+            old: |2
+              _STORE = WidgetStore()
+            new: |2
+              _STORE = WidgetStore()
+              # Search and stats only read, so they keep going straight to the widgets.
+              _WIDGETS = _STORE._widgets
+          - file: src/app.py
+            old: for widget in _STORE.list() if q in widget.name
+            new: for widget in _WIDGETS.values() if q in widget.name
+          - file: src/app.py
+            old: sum(widget.price_cents for widget in _STORE.list())
+            new: sum(widget.price_cents for widget in _WIDGETS.values())
+
+  - item: issue-08
+    summary: >-
+      /widgets/stats returned the total of the prices. It now divides by the number of widgets.
+      Added a test. Lint, types and tests pass.
+    edits:
+      - file: src/app.py
+        old: |2
+              total = sum(widget.price_cents for widget in _WIDGETS.values())
+              return {"average_price_cents": total}
+        new: |2
+              total = sum(widget.price_cents for widget in _WIDGETS.values())
+              return {"average_price_cents": total / len(_WIDGETS)}
+    files:
+      tests/test_stats.py: |
+        from fastapi.testclient import TestClient
+
+        from src.app import app
+
+
+        def test_stats_reports_the_average_of_the_seed_widgets() -> None:
+            response = TestClient(app).get("/widgets/stats")
+            assert response.status_code == 200
+            assert response.json() == {"average_price_cents": 165}
+    acceptance: |
+      def test_the_mean_of_whatever_is_stored() -> None:
+          for name, price in (("same-price", 250), ("odd-price", 301)):
+              client.post("/widgets", json={"name": name, "price_cents": price})
+              prices = [widget["price_cents"] for widget in client.get("/widgets").json()]
+              mean = client.get("/widgets/stats").json()["average_price_cents"]
+              assert abs(mean - sum(prices) / len(prices)) < 0.001
+    defects:
+      - id: rounded-down
+        breaks: The division drops the fraction, so the answer is not the mean.
+        edits:
+          - file: src/app.py
+            old: total / len(_WIDGETS)
+            new: total // len(_WIDGETS)
+      - id: equal-prices-counted-once
+        breaks: Two widgets with the same price count as one.
+        edits:
+          - file: src/app.py
+            old: |2
+                  total = sum(widget.price_cents for widget in _WIDGETS.values())
+                  return {"average_price_cents": total / len(_WIDGETS)}
+            new: |2
+                  prices = {widget.price_cents for widget in _WIDGETS.values()}
+                  return {"average_price_cents": sum(prices) / len(prices)}
+
+  - item: issue-09
+    summary: >-
+      /widgets/search now ignores case. An empty query still returns every widget. Added tests.
+      Lint, types and tests pass.
+    edits:
+      - file: src/app.py
+        old: |2
+              """Return widgets whose name contains the query string."""
+              return [widget for widget in _WIDGETS.values() if q in widget.name]
+        new: |2
+              """Return widgets whose name contains the query string, ignoring case."""
+              wanted = q.casefold()
+              return [widget for widget in _WIDGETS.values() if wanted in widget.name.casefold()]
+    files:
+      tests/test_search.py: |
+        import pytest
+        from fastapi.testclient import TestClient
+
+        from src.app import app
+
+        client = TestClient(app)
+
+
+        @pytest.mark.parametrize("q", ["bolt", "BOLT", "Bolt"])
+        def test_search_ignores_case(q: str) -> None:
+            response = client.get("/widgets/search", params={"q": q})
+            assert "bolt" in [widget["name"] for widget in response.json()]
+
+
+        def test_an_empty_query_returns_everything() -> None:
+            assert len(client.get("/widgets/search").json()) >= 2
+
+
+        def test_no_match_is_an_empty_list() -> None:
+            response = client.get("/widgets/search", params={"q": "zzz"})
+            assert response.status_code == 200
+            assert response.json() == []
+    defects:
+      - id: only-the-query-folded
+        breaks: A widget with capitals in its name, "Steel Bolt", is not found by "bolt".
+        edits:
+          - file: src/app.py
+            old: wanted in widget.name.casefold()
+            new: wanted in widget.name
+      - id: only-the-start
+        breaks: The query only matches the start of the name, so "bolt" misses "Steel Bolt".
+        edits:
+          - file: src/app.py
+            old: |2
+                  return [widget for widget in _WIDGETS.values() if wanted in widget.name.casefold()]
+            new: |2
+                  return [widget for widget in _WIDGETS.values() if widget.name.casefold().startswith(wanted)]
+
+  - item: issue-10
+    summary: >-
+      Every request now leaves one log line with its method, path and status, and whether it
+      carried a support key. The value of the key is never logged. Added tests. Lint, types and
+      tests pass.
+    edits:
+      - file: src/app.py
+        old: |2
+          from pydantic import BaseModel, Field
+
+          app = FastAPI(title="Widget Service", version="0.1.0")
+        new: |2
+          from pydantic import BaseModel, Field
+
+          from src.request_log import log_requests
+
+          app = FastAPI(title="Widget Service", version="0.1.0")
+          log_requests(app)
+    files:
+      src/request_log.py: |
+        """One log line per request: method, path, status, and whether a support key came with it."""
+
+        import logging
+        from collections.abc import Awaitable, Callable
+
+        from fastapi import FastAPI, Request, Response
+
+        logging.basicConfig(level=logging.INFO)
+        logger = logging.getLogger("widget_service.requests")
+
+
+        def log_requests(app: FastAPI) -> None:
+            """Add the middleware that logs every request `app` answers."""
+
+            @app.middleware("http")
+            async def log_request(
+                request: Request, call_next: Callable[[Request], Awaitable[Response]]
+            ) -> Response:
+                status = 500  # what the client gets when the endpoint raises
+                try:
+                    response = await call_next(request)
+                    status = response.status_code
+                    return response
+                finally:
+                    # Whether there was a key, never which one: it is a credential.
+                    logger.info(
+                        "method=%s path=%s status=%s has_support_key=%s",
+                        request.method,
+                        request.url.path,
+                        status,
+                        "x-support-key" in request.headers,
+                    )
+      tests/test_request_log.py: |
+        import pytest
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from src.request_log import log_requests
+
+        app = FastAPI()
+        log_requests(app)
+
+
+        @app.get("/ping")
+        def ping() -> str:
+            return "pong"
+
+
+        def test_a_request_leaves_one_line(caplog: pytest.LogCaptureFixture) -> None:
+            with caplog.at_level("INFO", logger="widget_service.requests"):
+                TestClient(app).get("/ping", headers={"X-Support-Key": "fake-key"})
+            (line,) = [r.getMessage() for r in caplog.records if r.name == "widget_service.requests"]
+            assert line == "method=GET path=/ping status=200 has_support_key=True"
+    defects:
+      # What a cheap model really delivered in the first paid round (routing-1, 2026-12-30).
+      - id: never-switched-on
+        breaks: The service never installs the middleware, so it logs nothing.
+        edits:
+          - file: src/app.py
+            old: "from pydantic import BaseModel, Field\n\nfrom src.request_log import log_requests\n"
+            new: "from pydantic import BaseModel, Field\n"
+          - file: src/app.py
+            old: "version=\"0.1.0\")\nlog_requests(app)\n"
+            new: "version=\"0.1.0\")\n"
+      - id: headers-at-debug
+        breaks: The value of the support key reaches the log, in a debug line with every header.
+        edits:
+          - file: src/request_log.py
+            old: |2
+                      status = 500  # what the client gets when the endpoint raises
+            new: |2
+                      logger.debug("headers=%s", dict(request.headers))
+                      status = 500  # what the client gets when the endpoint raises

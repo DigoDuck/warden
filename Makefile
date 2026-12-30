@@ -1,4 +1,4 @@
-.PHONY: db-up db-down migrate revision test lint fmt sandbox-image demo-fake demo worker keys api user-token admin frontend-install frontend-dev frontend-test e2e evals-behavioral evals-coding evals-experiment evals-publish
+.PHONY: db-up db-down migrate revision test lint fmt sandbox-image demo-fake demo worker keys api user-token admin frontend-install frontend-dev frontend-test e2e evals-behavioral evals-coding evals-experiment evals-publish evals-reviewers
 
 # --directory avoids "cd backend &&", which breaks when the Windows make picks
 # cmd.exe instead of sh. Each recipe stays a single command.
@@ -38,7 +38,7 @@ test: sandbox-image
 
 # evals/ sits outside backend/, so backend's own ruff/mypy roots never see it. Listed by
 # file: evals/datasets/ holds fixture repos (target_repo) that are data, not our code.
-EVALS_PY := evals/__init__.py evals/checks.py evals/runner.py evals/coding.py evals/coding_checks.py evals/experiment.py evals/tests
+EVALS_PY := evals/__init__.py evals/checks.py evals/runner.py evals/coding.py evals/coding_checks.py evals/experiment.py evals/reviewers.py evals/tests
 
 lint:
 	$(UV) ruff check
@@ -135,6 +135,12 @@ evals-experiment: sandbox-image
 # Writes every round kept under NAME, together, to docs/metrics.md. Runs nothing, spends nothing.
 evals-publish:
 	$(UV_ROOT) python -m evals.experiment "$(NAME)" --publish
+
+# The independent reviewer against the coder judging itself, on changes with planted defects
+# (ADR-044). Two paid calls per change, 30 changes, unless PROVIDER=fake. Publishes the table to
+# docs/metrics.md only when both judged the whole dataset.
+evals-reviewers: sandbox-image
+	$(UV_ROOT) python -m evals.reviewers --provider $(PROVIDER) $(ARGS)
 
 # Browser tests against real processes (frontend/e2e/stack.py): a fresh `warden_e2e`
 # database, the API, a worker replaying frontend/e2e/script.yaml in the sandbox, and a

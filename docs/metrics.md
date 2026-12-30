@@ -118,3 +118,19 @@ interrompida e dataset incompleto.
 Ainda não medido.
 
 <!-- evals:experiment:end -->
+
+## Reviewers contra defeitos plantados
+
+O modelo forte erra pouco, então comparar reviewers sobre o trabalho dele dá "0 contra 0". Aqui a
+resposta é conhecida: 10 mudanças certas e 20 iguais a elas, exceto por um defeito que passa em lint,
+tipos e testes. O reviewer independente vê a mudança como trabalho de outro; o mesmo modelo a julga de
+novo como se a tivesse escrito. O desenho e os limites estão na
+[ADR-044](adr/ADR-044-planted-defects.md).
+
+Rodar (gasta dinheiro): `make evals-reviewers`. Ensaiar de graça: `make evals-reviewers PROVIDER=fake`.
+
+<!-- evals:reviewers:begin -->
+
+Ainda não medido.
+
+<!-- evals:reviewers:end -->
