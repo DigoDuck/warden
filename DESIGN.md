@@ -106,6 +106,9 @@ Séries categóricas, nesta ordem, todas acima de 3:1 sobre `--surface`:
 - Série identificada por rótulo direto ou legenda com texto, nunca só pela cor. Mais de quatro
   séries: agrupar o resto em "Other" ou usar tabela.
 - Eixos e grade em `--border-subtle`, rótulos em `--fg-muted` 13px, valores com `tabular-nums`.
+- **Uma medida em poucas linhas é uma tabela com barras**, não um gráfico à parte: barra em
+  `--chart-1` dentro da célula, valor escrito ao lado, uma cor só. Valor ausente fica sem barra, porque
+  barra de comprimento zero se lê como "zero". É assim na tela Evals, sem biblioteca de gráficos.
 - Todo gráfico tem a tabela equivalente acessível (visível ou em `<details>`).
 
 ## Tipografia
@@ -138,7 +141,7 @@ Séries categóricas, nesta ordem, todas acima de 3:1 sobre `--surface`:
 - Linha de tabela com 40px de altura; controles com no mínimo 32px de altura e área de clique
   de 24×24px ou mais (WCAG 2.2, 2.5.8). É uma ferramenta de desktop, então não usamos o alvo de
   44px de app mobile.
-- **Largura por tipo de tela.** Telas de tabela (Tasks, Approvals, Audit, Policies, Metrics)
+- **Largura por tipo de tela.** Telas de tabela (Tasks, Approvals, Audit, Policies, Metrics, Evals)
   usam a largura toda da área de conteúdo: tabela estreita em monitor largo era a principal
   fonte de espaço vazio. Telas de leitura e formulário (New task) limitam a
   coluna a 720px; Sign in, que tem dois campos, a 400px. Texto corrido limitado a ~72 caracteres em qualquer tela.
@@ -208,7 +211,7 @@ por `aria-describedby` e `aria-invalid`.
 ## Layout e navegação
 
 - ≥1024px: barra lateral fixa de 232px, em dois grupos com rótulo: **Operate** (Tasks,
-  Approvals) e **Govern** (Policies, Audit, Metrics). Settings fica no rodapé da barra, junto do
+  Approvals) e **Govern** (Policies, Audit, Metrics, Evals, Users). Settings fica no rodapé da barra, junto do
   espaço reservado ao usuário (trilha 1.3). "New task" não é destino de navegação: é o botão
   primário no topo da barra e no `PageHeader` de Tasks.
 - Item de navegação com 40px de altura, ícone de 20px e texto de 14px. Item atual: fundo

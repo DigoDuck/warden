@@ -164,7 +164,7 @@ export function SubmitTask() {
         </FormField>
         <FormField
           label="Experiment label"
-          hint="Optional. Shown on the task, to recognise the ones made for the same comparison."
+          hint="Optional. Shown on the task, to recognize the ones made for the same comparison."
           error={errors.experiment_id}
         >
           {(control) => <input {...control} type="text" value={label} onChange={(e) => setLabel(e.target.value)} />}

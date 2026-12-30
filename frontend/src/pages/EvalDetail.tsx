@@ -201,7 +201,7 @@ function Items({ experiment }: { experiment: ExperimentOut }) {
           {experiment.items.map(({ item, results }) => (
             <Tr key={item}>
               <Th scope="row">
-                <span className="font-mono text-xs">{item}</span>
+                <span className="font-mono text-xs whitespace-nowrap">{item}</span>
               </Th>
               {experiment.arms.map((arm) => (
                 <Td key={armKey(arm)}>

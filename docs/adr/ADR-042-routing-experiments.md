@@ -84,3 +84,18 @@ tarefas em cerca de duas horas com uma aba aberta. O span leva método, status e
   chamada paga a mais, no caminho de toda tarefa.
 - **Uma rodada completa por braço, em sequência.** Um corte pelo teto deixaria o último braço sem
   itens, e a comparação seria sobre conjuntos diferentes.
+
+## Adendo: a tela Evals (2026-12-30, PR `feat/evals-screen`)
+
+- **A conta da comparação mudou de `evals/` para `backend/warden/metrics/comparison.py`.** O runner que
+  imprime as tabelas e a API que alimenta a tela usam a mesma função, então não podem discordar.
+- **Com rodadas repetidas, cada item pesa o mesmo em todos os braços**: conta tantas vezes quanto no
+  braço que menos o terminou. Uma segunda rodada interrompida não dá mais peso às tarefas que rodou.
+- **Um nome de experimento pertence a um provider, um dataset e um par de modelos.** O runner recusa
+  reusar o nome com outra combinação, porque um ensaio e uma medição sob o mesmo nome virariam uma
+  média só.
+- **Sem Recharts**, que o briefing previa. O gráfico são quatro barras de uma medida só, e uma tabela
+  com barras em CSS mostra o mesmo sem dependência nova. Um gráfico ao longo do tempo reabre a escolha.
+- **A tela só lê.** Um experimento sobe containers e gasta dinheiro, então começa num terminal, por
+  quem tem a chave. O briefing previa `POST /evals/runs`; não foi criado.
+- Ensaios com o `FakeProvider` aparecem marcados como ensaio, na lista e no topo da página deles.
