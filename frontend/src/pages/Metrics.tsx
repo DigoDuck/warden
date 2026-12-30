@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { ApiError, apiFetch, missingScope } from "../api/client";
-import type { MetricsSummaryOut } from "../api/types";
+import type { MetricsSummaryOut, StrategyMetricsOut } from "../api/types";
 import { StatusBadge } from "../components/StatusBadge";
 import {
   EmptyState,
@@ -18,7 +18,8 @@ import {
   THead,
   Tr,
 } from "../components/ui";
-import { formatNumber, formatSeconds, formatUsd } from "../lib/format";
+import { formatNumber, formatPercent, formatSeconds, formatUsd } from "../lib/format";
+import { isStrategy, STRATEGIES, STRATEGY_NAMES } from "../lib/strategies";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -30,16 +31,15 @@ const PERIODS = [
   { value: "all", label: "All time", days: null },
 ] as const;
 
-type Period = (typeof PERIODS)[number]["value"];
-
-function percent(value: number | null): string {
-  return value === null ? "—" : `${formatNumber(value * 100, 1)}%`;
-}
-
 interface Indicator {
   label: string;
   value: string;
   how: string;
+}
+
+function reviewShare(s: StrategyMetricsOut | MetricsSummaryOut): string {
+  const total = Number(s.cost_total);
+  return formatPercent(total > 0 ? Number(s.review_cost_total) / total : null);
 }
 
 function indicators(s: MetricsSummaryOut): Indicator[] {
@@ -51,14 +51,50 @@ function indicators(s: MetricsSummaryOut): Indicator[] {
     { label: "Latency p95", value: formatSeconds(s.latency_p95_s), how: "task start to finish, nearest rank" },
     { label: "Iterations per task", value: formatNumber(s.avg_iterations, 1), how: "mean of iteration.started" },
     { label: "Tool calls per task", value: formatNumber(s.tool_calls_per_task, 1), how: "mean, finish excluded" },
-    { label: "Tool failure rate", value: percent(s.tool_failure_rate), how: "allowed calls that errored ÷ allowed" },
+    { label: "Tool failure rate", value: formatPercent(s.tool_failure_rate), how: "allowed calls that errored ÷ allowed" },
     {
       label: "Interventions per task",
       value: formatNumber(s.interventions_per_task),
       how: "approvals requested, mean",
     },
-    { label: "Deny rate", value: percent(s.deny_rate), how: "denied policy decisions ÷ all decisions" },
+    { label: "Deny rate", value: formatPercent(s.deny_rate), how: "denied policy decisions ÷ all decisions" },
+    { label: "Escalation rate", value: formatPercent(s.escalation_rate), how: "tasks the strongest model had to finish" },
+    { label: "Review share of cost", value: reviewShare(s), how: "independent reviewer ÷ total cost" },
   ];
+}
+
+function ByStrategy({ groups }: { groups: StrategyMetricsOut[] }) {
+  return (
+    <>
+      <h2 className="mt-8 mb-2">By strategy</h2>
+      <Table aria-label="Finished tasks by strategy">
+        <THead>
+          <Tr>
+            <Th>Strategy</Th>
+            <Th align="right">Tasks</Th>
+            <Th align="right">Success rate</Th>
+            <Th align="right">Cost per task</Th>
+            <Th align="right">Cost per success</Th>
+            <Th align="right">Escalated</Th>
+            <Th align="right">Review share of cost</Th>
+          </Tr>
+        </THead>
+        <TBody>
+          {groups.map((g) => (
+            <Tr key={g.strategy ?? "none"}>
+              <Th scope="row">{g.strategy ? STRATEGIES[g.strategy].label : "No strategy"}</Th>
+              <Td align="right">{formatNumber(g.tasks)}</Td>
+              <Td align="right">{formatPercent(g.success_rate)}</Td>
+              <Td align="right">{formatUsd(g.cost_per_task)}</Td>
+              <Td align="right">{formatUsd(g.cost_per_success)}</Td>
+              <Td align="right">{formatPercent(g.escalation_rate)}</Td>
+              <Td align="right">{reviewShare(g)}</Td>
+            </Tr>
+          ))}
+        </TBody>
+      </Table>
+    </>
+  );
 }
 
 function Summary({ data }: { data: MetricsSummaryOut }) {
@@ -66,7 +102,7 @@ function Summary({ data }: { data: MetricsSummaryOut }) {
     <>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatTile label="Finished tasks" value={formatNumber(data.tasks)} hint="running tasks are not counted" />
-        <StatTile label="Success rate" value={percent(data.success_rate)} hint="succeeded ÷ finished" />
+        <StatTile label="Success rate" value={formatPercent(data.success_rate)} hint="succeeded ÷ finished" />
         <StatTile label="Total cost" value={formatUsd(data.cost_total)} hint="every model call, reviewer included" />
         <StatTile
           label="Cost per success"
@@ -74,6 +110,8 @@ function Summary({ data }: { data: MetricsSummaryOut }) {
           hint="total cost, failures included ÷ succeeded"
         />
       </div>
+
+      {data.by_strategy.length > 1 && <ByStrategy groups={data.by_strategy} />}
 
       <h2 className="mt-8 mb-2">Indicators</h2>
       <Table aria-label="Indicators for the period">
@@ -121,15 +159,28 @@ function Summary({ data }: { data: MetricsSummaryOut }) {
 }
 
 export function Metrics() {
-  const [period, setPeriod] = useState<Period>("30d");
+  const [params, setParams] = useSearchParams();
+  // A value nobody offers (an old link, a typo) falls back instead of reaching the API as a 422.
+  const period = PERIODS.find((p) => p.value === params.get("period")) ?? PERIODS[1];
+  const asked = params.get("strategy") ?? "";
+  const strategy = isStrategy(asked) ? asked : "";
+
+  function setFilter(name: "period" | "strategy", value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(name, value);
+    else next.delete(name);
+    setParams(next);
+  }
 
   const query = useQuery({
-    queryKey: ["metrics", "summary", period],
+    queryKey: ["metrics", "summary", period.value, strategy],
     queryFn: () => {
-      const days = PERIODS.find((p) => p.value === period)?.days;
+      const search = new URLSearchParams();
       // Computed at request time: a refetch of "last 7 days" slides the window forward.
-      const qs = days ? `?from=${encodeURIComponent(new Date(Date.now() - days * DAY_MS).toISOString())}` : "";
-      return apiFetch<MetricsSummaryOut>(`/metrics/summary${qs}`);
+      if (period.days) search.set("from", new Date(Date.now() - period.days * DAY_MS).toISOString());
+      if (strategy) search.set("strategy", strategy);
+      const qs = search.toString();
+      return apiFetch<MetricsSummaryOut>(`/metrics/summary${qs ? `?${qs}` : ""}`);
     },
   });
 
@@ -139,13 +190,25 @@ export function Metrics() {
     <div>
       <PageHeader title="Metrics" description="Outcomes and cost of finished tasks." />
 
-      <div className="mb-4 w-48">
+      <div className="mb-4 flex flex-wrap gap-3">
         <FormField label="Period">
           {(control) => (
-            <select {...control} value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
+            <select {...control} value={period.value} onChange={(e) => setFilter("period", e.target.value)}>
               {PERIODS.map((p) => (
                 <option key={p.value} value={p.value}>
                   {p.label}
+                </option>
+              ))}
+            </select>
+          )}
+        </FormField>
+        <FormField label="Strategy">
+          {(control) => (
+            <select {...control} value={strategy} onChange={(e) => setFilter("strategy", e.target.value)}>
+              <option value="">All</option>
+              {STRATEGY_NAMES.map((name) => (
+                <option key={name} value={name}>
+                  {STRATEGIES[name].label}
                 </option>
               ))}
             </select>
@@ -165,7 +228,7 @@ export function Metrics() {
 
       {query.data && query.data.tasks === 0 && (
         <EmptyState
-          title="No finished tasks in this period."
+          title={strategy ? "No finished tasks with this strategy in this period." : "No finished tasks in this period."}
           description="Pick a longer period or wait for a task to finish."
         />
       )}

@@ -77,7 +77,7 @@ test("the screens an operator uses have no detectable WCAG A/AA violation", asyn
   test.skip(taskUrl === "", "needs the task the previous test created");
   await signIn(page, ADMIN);
 
-  const screens = ["/", "/tasks/new", new URL(taskUrl).pathname, "/approvals?view=history", "/policies", "/audit", "/metrics", "/users"];
+  const screens = ["/", "/tasks/new", new URL(taskUrl).pathname, "/approvals?view=history", "/policies", "/audit", "/metrics", "/evals", "/users"];
   const problems: string[] = [];
   for (const path of screens) {
     await page.goto(path);

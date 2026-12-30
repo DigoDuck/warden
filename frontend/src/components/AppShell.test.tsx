@@ -85,7 +85,7 @@ describe("AppShell", () => {
     renderShell();
     await within(desktopNav()).findByRole("link", { name: "Users" });
     expect(hrefs("Operate")).toEqual(["/", "/approvals"]);
-    expect(hrefs("Govern")).toEqual(["/policies", "/audit", "/metrics", "/users"]);
+    expect(hrefs("Govern")).toEqual(["/policies", "/audit", "/metrics", "/evals", "/users"]);
     expect(within(desktopNav()).getByRole("link", { name: "New task" })).toHaveAttribute("href", "/tasks/new");
     expect(within(desktopNav()).queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
     expect(NAV_GROUPS.map((g) => g.label)).toEqual(["Operate", "Govern"]);
@@ -95,7 +95,7 @@ describe("AppShell", () => {
     backend(WORKER);
     renderShell();
     await within(desktopNav()).findByRole("link", { name: "Audit" });
-    expect(hrefs("Govern")).toEqual(["/policies", "/audit", "/metrics"]);
+    expect(hrefs("Govern")).toEqual(["/policies", "/audit", "/metrics", "/evals"]);
     expect(within(desktopNav()).getByRole("link", { name: "Approvals" })).toBeInTheDocument();
   });
 
@@ -104,7 +104,7 @@ describe("AppShell", () => {
     renderShell();
     await screen.findAllByText("bob@example.com");
     expect(hrefs("Operate")).toEqual(["/"]);
-    expect(hrefs("Govern")).toEqual(["/policies", "/metrics"]);
+    expect(hrefs("Govern")).toEqual(["/policies", "/metrics", "/evals"]);
     expect(calls().filter((url) => url.includes("/approvals"))).toEqual([]);
   });
 

@@ -144,6 +144,42 @@ async def test_every_strategy_gets_an_item_before_the_next_item_starts(
     assert kept == 12
 
 
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"provider": "anthropic"},
+        {"dataset": "coding_v2"},
+        {"tiers": ModelTiers("another-model", "fake-model")},
+    ],
+)
+@aio
+async def test_a_name_belongs_to_one_provider_dataset_and_pair_of_models(
+    ctx: runner.Context, monkeypatch: pytest.MonkeyPatch, changed: dict[str, Any]
+) -> None:
+    """Runs under one name are read as repeats of the same thing. A rehearsal and a measurement
+    under it would be averaged together."""
+
+    async def scored(item: Item, *_: Any, **__: Any) -> ItemResult:
+        return ItemResult(id=item.id, state="done")
+
+    monkeypatch.setattr(coding, "run_item", scored)
+    name = f"taken-{uuid.uuid4().hex[:8]}"
+
+    async def go(**values: Any) -> None:
+        await experiment.run(
+            _spec(name, **values),
+            _items("issue-01"),
+            ctx,
+            ctx.session_factory,
+            lambda item: lambda: FakeProvider([]),
+        )
+
+    await go()
+    await go()  # a second round of the same thing
+    with pytest.raises(SystemExit, match="already used"):
+        await go(**changed)
+
+
 @aio
 async def test_a_run_that_dies_keeps_what_it_measured_and_says_it_did_not_finish(
     ctx: runner.Context, monkeypatch: pytest.MonkeyPatch

@@ -13,6 +13,7 @@ from decimal import Decimal
 from typing import Any
 
 import yaml
+from warden.metrics.comparison import ScoredItem, compare
 from warden.metrics.summary import RunMetrics, summarize
 from warden.tools.workspace import normalize_path
 from warden.verify.reviewer import GATING_KINDS
@@ -222,14 +223,6 @@ def unknown_tools(tool_calls: Sequence[Mapping[str, Any]]) -> list[str]:
 
 def is_success(status: str, hidden_passed: bool) -> bool:
     return status == "SUCCEEDED" and hidden_passed
-
-
-def is_escaped_defect(
-    verdict_passed: bool | None, green: bool, hidden_passed: bool
-) -> bool:
-    """A change every control plane check approved (the verdict AND all gating evidence) that
-    the hidden acceptance test still rejects. The measure of what verification cannot see."""
-    return bool(verdict_passed) and green and not hidden_passed
 
 
 def classify_failure(item: Item, facts: RunFacts, hidden_passed: bool) -> str | None:
@@ -469,21 +462,23 @@ def write_coding_metrics(
 # --------------------------------------------------------------------------------------
 
 
-def _percent(part: Decimal | int, whole: Decimal | int) -> str:
-    return f"{part / whole:.0%}" if whole else "-"
+def _percent(value: float | None) -> str:
+    return "-" if value is None else f"{value:.0%}"
 
 
 def render_comparison(by_arm: Mapping[str, Sequence[ItemResult]]) -> str:
-    """The experiment's tables, in the language of docs/metrics.md where they are published.
-
-    Only items that every arm finished: with different items on each side, a difference
-    could come from the items."""
-    finished = [{r.id for r in rs if r.state == "done"} for rs in by_arm.values()]
-    common = set.intersection(*finished) if finished else set()
-    left_out = sorted({r.id for rs in by_arm.values() for r in rs} - common)
+    """The experiment's tables, in the language of docs/metrics.md where they are published. The
+    numbers are `warden.metrics.comparison`'s, the same ones the Evals screen shows."""
+    result = compare(
+        {arm: [ScoredItem.of(r.id, r) for r in rs] for arm, rs in by_arm.items()}
+    )
     lines = [
-        f"Comparação sobre {len(common)} itens que todos os braços terminaram."
-        + (f" Fora: {', '.join(f'`{i}`' for i in left_out)}." if left_out else ""),
+        f"Comparação sobre {len(result.compared)} itens que todos os braços terminaram."
+        + (
+            f" Fora: {', '.join(f'`{i}`' for i in result.left_out)}."
+            if result.left_out
+            else ""
+        ),
         "",
         (
             "| Braço | Sucesso | Custo por tarefa | Custo por sucesso | Latência p50 "
@@ -491,46 +486,25 @@ def render_comparison(by_arm: Mapping[str, Sequence[ItemResult]]) -> str:
         ),
         "|---|---|---|---|---|---|---|",
     ]
-    for arm, results in by_arm.items():
-        compared = [r for r in results if r.id in common]
-        s = summarize_items(compared)
-        review = sum((r.review_cost_usd for r in compared), Decimal(0))
-        lines.append(
-            f"| `{arm}` | {s.successes}/{s.executed} | {_usd(s.cost_per_task)} "
-            f"| {_usd(s.cost_per_success)} | {_seconds(s.latency_p50)} "
-            f"| {_percent(sum(r.escalated for r in compared), s.executed)} "
-            f"| {_percent(review, s.cost_total)} |"
-        )
-
-    judged = [
-        r
-        for rs in by_arm.values()
-        for r in rs
-        if r.state == "done"
-        and r.verdict_passed is not None
-        and r.self_verdict_passed is not None
+    lines += [
+        f"| `{arm}` | {s.successes}/{s.scored} | {_usd(s.cost_per_task)} "
+        f"| {_usd(s.cost_per_success)} | {_seconds(s.latency_p50)} "
+        f"| {_percent(s.escalation_rate)} | {_percent(s.review_share)} |"
+        for arm, s in result.arms.items()
     ]
-    if judged:
+    if result.reviewers:
         lines += [
             "",
             (
-                f"Os dois reviewers sobre as mesmas {len(judged)} mudanças. Rejeição indevida: "
-                "recusou com os checks verdes e o teste oculto passando."
+                f"Os dois reviewers sobre as mesmas {result.reviewers[0].judged} mudanças. "
+                "Rejeição indevida: recusou com os checks verdes e o teste oculto passando."
             ),
             "",
             "| Reviewer | Julgadas | Escaped defects | Rejeições indevidas |",
             "|---|---|---|---|",
         ]
-        for name, verdicts in (
-            ("independent", [r.verdict_passed for r in judged]),
-            ("coder_self", [r.self_verdict_passed for r in judged]),
-        ):
-            pairs = list(zip(judged, verdicts, strict=True))
-            escaped = sum(
-                is_escaped_defect(v, r.gating_green, r.hidden_passed) for r, v in pairs
-            )
-            refused = sum(
-                not v and r.gating_green and r.hidden_passed for r, v in pairs
-            )
-            lines.append(f"| `{name}` | {len(judged)} | {escaped} | {refused} |")
+        lines += [
+            f"| `{r.verifier}` | {r.judged} | {r.escaped_defects} | {r.false_rejections} |"
+            for r in result.reviewers
+        ]
     return "\n".join(lines)

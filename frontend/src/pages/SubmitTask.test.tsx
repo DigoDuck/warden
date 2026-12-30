@@ -96,6 +96,37 @@ describe("SubmitTask", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("sends no strategy and no label unless they were chosen", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(TASK_OUT), { status: 201 }));
+    renderPage();
+    await fill("Task description", "do something");
+    await submit();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(sentBody()).toEqual({ spec: "do something" });
+  });
+
+  it("explains the strategy it is about to use, and sends it with the label", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(TASK_OUT), { status: 201 }));
+    renderPage();
+    await fill("Task description", "do something");
+    const strategy = screen.getByLabelText("Model strategy");
+    await userEvent.selectOptions(strategy, "Cheap first, then escalate");
+    expect(strategy).toHaveAccessibleDescription(/second task/i);
+    await fill("Experiment label", "routing-1");
+    await submit();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(sentBody()).toMatchObject({ routing_strategy: "cheap_first_escalate", experiment_id: "routing-1" });
+  });
+
+  it("refuses a label the API would refuse", async () => {
+    renderPage();
+    await fill("Task description", "do something");
+    await fill("Experiment label", "two words");
+    await submit();
+    expect(screen.getByLabelText("Experiment label")).toHaveAccessibleDescription(/letters, digits/i);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("submits the spec with a fresh Idempotency-Key header", async () => {
     vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(TASK_OUT), { status: 201 }));
 
