@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Any
 
 import yaml
-from warden.metrics.comparison import ScoredItem, compare
+from warden.metrics.comparison import Comparison
 from warden.metrics.summary import RunMetrics, summarize
 from warden.tools.workspace import normalize_path
 from warden.verify.reviewer import GATING_KINDS
@@ -466,12 +466,9 @@ def _percent(value: float | None) -> str:
     return "-" if value is None else f"{value:.0%}"
 
 
-def render_comparison(by_arm: Mapping[str, Sequence[ItemResult]]) -> str:
+def render_comparison(result: Comparison[str]) -> str:
     """The experiment's tables, in the language of docs/metrics.md where they are published. The
     numbers are `warden.metrics.comparison`'s, the same ones the Evals screen shows."""
-    result = compare(
-        {arm: [ScoredItem.of(r.id, r) for r in rs] for arm, rs in by_arm.items()}
-    )
     lines = [
         f"Comparação sobre {len(result.compared)} itens que todos os braços terminaram."
         + (

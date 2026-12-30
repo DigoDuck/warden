@@ -664,6 +664,16 @@ async def test_what_is_not_a_whole_measurement_is_not_published(
     assert doc.read_text(encoding="utf-8") == _DOC
 
 
+def test_publishing_needs_no_key(
+    ctx: runner.Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The suite runs with an empty ANTHROPIC_API_KEY, so asking for one would be the refusal."""
+    monkeypatch.setenv("DATABASE_URL", ctx.test_db_url)
+    coding.get_settings.cache_clear()
+    with pytest.raises(SystemExit, match="there is no experiment"):
+        experiment.main(["never-ran", "--publish"])
+
+
 def test_the_document_has_the_place_the_tables_go_to() -> None:
     text = coding.DEFAULT_METRICS.read_text(encoding="utf-8")
     assert text.count(experiment.PUBLISHED_BEGIN) == 1

@@ -1,4 +1,4 @@
-.PHONY: db-up db-down migrate revision test lint fmt sandbox-image demo-fake demo worker keys api user-token admin frontend-install frontend-dev frontend-test e2e evals-behavioral evals-coding evals-experiment
+.PHONY: db-up db-down migrate revision test lint fmt sandbox-image demo-fake demo worker keys api user-token admin frontend-install frontend-dev frontend-test e2e evals-behavioral evals-coding evals-experiment evals-publish
 
 # --directory avoids "cd backend &&", which breaks when the Windows make picks
 # cmd.exe instead of sh. Each recipe stays a single command.
@@ -131,6 +131,10 @@ evals-coding: sandbox-image
 #   make evals-experiment NAME=reviewers-1 ARGS="--arms frontier_always --self-review"
 evals-experiment: sandbox-image
 	$(UV_ROOT) python -m evals.experiment "$(NAME)" --provider $(PROVIDER) $(ARGS)
+
+# Writes every round kept under NAME, together, to docs/metrics.md. Runs nothing, spends nothing.
+evals-publish:
+	$(UV_ROOT) python -m evals.experiment "$(NAME)" --publish
 
 # Browser tests against real processes (frontend/e2e/stack.py): a fresh `warden_e2e`
 # database, the API, a worker replaying frontend/e2e/script.yaml in the sandbox, and a
