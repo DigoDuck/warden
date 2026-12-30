@@ -10,7 +10,7 @@ anybody's tasks.
 
 from collections import defaultdict
 from decimal import Decimal
-from typing import Annotated, cast
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import distinct, func, select, tuple_
@@ -26,8 +26,8 @@ from warden.api.evals_schemas import (
 )
 from warden.identity import Claims
 from warden.metrics.comparison import ScoredItem, compare
-from warden.models import EFFORTS, ROUTING_STRATEGIES, EvalResult, EvalRun
-from warden.providers.router import RoutingStrategy
+from warden.metrics.experiments import read_experiment
+from warden.models import EvalResult, EvalRun
 
 router = APIRouter(prefix="/evals", tags=["evals"])
 
@@ -35,18 +35,6 @@ ReadScope = Annotated[Claims, Depends(require_scope("tasks:read"))]
 
 # shortcut: the newest ones and no cursor; add one when somebody has run a hundred experiments.
 _MAX_EXPERIMENTS = 100
-
-# A strategy at an effort. The CHECKs on `eval_runs` are what make the type true.
-Arm = tuple[RoutingStrategy, str]
-
-
-def _arm(run: EvalRun) -> Arm:
-    return cast(RoutingStrategy, run.strategy), run.effort
-
-
-def _arm_order(arm: Arm) -> tuple[int, int]:
-    strategy, effort = arm
-    return -EFFORTS.index(effort), ROUTING_STRATEGIES.index(strategy)
 
 
 @router.get("/experiments", response_model=list[ExperimentListItemOut])
@@ -87,27 +75,10 @@ async def list_experiments(session: SessionDep, claims: ReadScope) -> list[Exper
 async def get_experiment(
     experiment_id: str, session: SessionDep, claims: ReadScope
 ) -> ExperimentOut:
-    runs = list(
-        await session.scalars(
-            select(EvalRun)
-            .where(EvalRun.experiment_id == experiment_id)
-            .order_by(EvalRun.started_at, EvalRun.id)
-        )
-    )
-    if not runs:
+    kept = await read_experiment(session, experiment_id)
+    if kept is None:
         raise HTTPException(404, "experiment not found")
-
-    by_run: dict[object, list[EvalResult]] = defaultdict(list)
-    for result in await session.scalars(
-        select(EvalResult)
-        .where(EvalResult.run_id.in_([r.id for r in runs]))
-        .order_by(EvalResult.item)
-    ):
-        by_run[result.run_id].append(result)
-
-    by_arm: dict[Arm, list[EvalResult]] = {a: [] for a in sorted(map(_arm, runs), key=_arm_order)}
-    for run in runs:
-        by_arm[_arm(run)].extend(by_run[run.id])
+    by_arm = kept.by_arm
     comparison = compare(
         {arm: [ScoredItem.of(r.item, r) for r in rs] for arm, rs in by_arm.items()}
     )
@@ -125,12 +96,12 @@ async def get_experiment(
                 )
             )
 
-    first = runs[0]
+    first = kept.runs[0]
     return ExperimentOut(
         experiment_id=experiment_id,
         dataset=first.dataset,
-        rehearsal=any(r.provider == "fake" for r in runs),
-        finished=all(r.finished_at is not None for r in runs),
+        rehearsal=kept.rehearsal,
+        finished=kept.finished,
         started_at=first.started_at,
         cost_total=sum(
             (r.cost_usd + r.self_review_cost_usd for rs in by_arm.values() for r in rs), Decimal(0)
@@ -138,12 +109,12 @@ async def get_experiment(
         provider=first.provider,
         strong_model=first.strong_model,
         cheap_model=first.cheap_model,
-        git_shas=list(dict.fromkeys(r.git_sha for r in runs)),
+        git_shas=kept.git_shas,
         arms=[
             ArmOut(
                 strategy=arm[0],
                 effort=arm[1],
-                runs=sum(_arm(r) == arm for r in runs),
+                runs=kept.rounds(arm),
                 scored=score.scored,
                 successes=score.successes,
                 cost_per_task=score.cost_per_task,

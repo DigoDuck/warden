@@ -37,6 +37,8 @@ from warden.core.loop import SYSTEM_PROMPT, Budget, agent_tools
 from warden.core.replay import rebuild
 from warden.db import make_engine, make_session_factory
 from warden.identity import broker
+from warden.metrics.comparison import Comparison, ScoredItem, compare
+from warden.metrics.experiments import read_experiment
 from warden.models import EvalResult, EvalRun, Evidence, Task
 from warden.providers.anthropic import DEFAULT_EFFORT, AnthropicProvider, Effort
 from warden.providers.base import (
@@ -367,6 +369,84 @@ async def run(
     return scored
 
 
+def compared(by_arm: Mapping[str, Sequence[ItemResult]]) -> Comparison[str]:
+    return compare(
+        {arm: [ScoredItem.of(r.id, r) for r in rs] for arm, rs in by_arm.items()}
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Publishing
+# --------------------------------------------------------------------------------------
+
+PUBLISHED_BEGIN = "<!-- evals:experiment:begin -->"
+PUBLISHED_END = "<!-- evals:experiment:end -->"
+
+
+async def publish(
+    results: async_sessionmaker[AsyncSession],
+    name: str,
+    items: Sequence[Item],
+    path: pathlib.Path,
+) -> None:
+    """Write every round of a kept experiment, together, between the markers of docs/metrics.md.
+
+    Refuses whatever would pass for a measurement of the dataset and is not one."""
+    async with results() as session:
+        kept = await read_experiment(session, name)
+    if kept is None:
+        raise SystemExit(f"there is no experiment {name!r} in DATABASE_URL")
+    if kept.rehearsal:
+        raise SystemExit(f"{name!r} is a rehearsal: its numbers are scripted")
+    if not kept.finished:
+        raise SystemExit(f"a round of {name!r} did not finish")
+    ran = [{r.item for r in rs if r.state != "skipped"} for rs in kept.by_arm.values()]
+    if missing := sorted({i.id for i in items} - set[str].intersection(*ran)):
+        raise SystemExit(f"not the whole dataset: {', '.join(missing)} did not run")
+
+    result = compare(
+        {
+            _label(strategy, effort): [ScoredItem.of(r.item, r) for r in rs]
+            for (strategy, effort), rs in kept.by_arm.items()
+        }
+    )
+    first, last = kept.runs[0], kept.runs[-1]
+    dates = sorted({r.started_at.date().isoformat() for r in (first, last)})
+    rounds = max(map(kept.rounds, kept.by_arm))
+    scored = next(iter(result.arms.values())).scored
+    block = "\n".join(
+        [
+            PUBLISHED_BEGIN,
+            "",
+            (
+                f"Medido em {' e '.join(dates)} · experimento `{name}` · dataset `{first.dataset}` "
+                f"· forte `{first.strong_model}` · barato `{first.cheap_model}` · "
+                f"{rounds} {'rodada' if rounds == 1 else 'rodadas'} · "
+                f"commit {', '.join(f'`{sha}`' for sha in kept.git_shas)}. "
+                f"Gerado por `make evals-publish NAME={name}`."
+            ),
+            "",
+            render_comparison(result),
+            "",
+            (
+                f"**{scored} resultados por braço:** uma diferença de um ou dois sucessos é ruído, "
+                "não um vencedor."
+            ),
+            "",
+            PUBLISHED_END,
+        ]
+    )
+    text = path.read_text(encoding="utf-8")
+    before, rest = text.split(PUBLISHED_BEGIN, 1)
+    _, after = rest.split(PUBLISHED_END, 1)
+    path.write_text(before + block + after, encoding="utf-8")
+
+
+def _label(strategy: str, effort: str) -> str:
+    """The name `--arms` knows it by."""
+    return strategy if effort == DEFAULT_EFFORT else f"{strategy}:{effort}"
+
+
 # --------------------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------------------
@@ -400,6 +480,16 @@ async def _amain(args: argparse.Namespace) -> int:
     results_url = get_settings().database_url
     coding.isolate_coding_github()
     items = coding.pick_items(args.dataset, args.only)
+    engine = make_engine(results_url)
+    kept_in = make_session_factory(engine)
+    if args.publish:
+        # Before anything asks for a key: this calls no model.
+        try:
+            await publish(kept_in, args.name, items, coding.DEFAULT_METRICS)
+        finally:
+            await engine.dispose()
+        print(f"wrote {coding.DEFAULT_METRICS}")
+        return 0
     factory_for = coding.provider_factories(args.provider)
     try:
         tiers = model_tiers(
@@ -422,16 +512,13 @@ async def _amain(args: argparse.Namespace) -> int:
         total_cap=args.max_usd_total,
         self_review=args.self_review,
     )
-    engine = make_engine(results_url)
     try:
         async with coding.eval_context() as ctx:
-            scored = await run(
-                experiment, items, ctx, make_session_factory(engine), factory_for
-            )
+            scored = await run(experiment, items, ctx, kept_in, factory_for)
     finally:
         await engine.dispose()
 
-    print(f"\n{render_comparison(scored)}")
+    print(f"\n{render_comparison(compared(scored))}")
     flat = [r for results in scored.values() for r in results]
     total = sum((r.cost_usd + r.self_review_cost_usd for r in flat), Decimal(0))
     print(f"\nspent ${total:.4f}; kept as experiment {args.name!r}")
@@ -452,6 +539,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--self-review", action="store_true", help="one more model call per item"
     )
     parser.add_argument("--only", help="comma-separated item ids")
+    parser.add_argument(
+        "--publish",
+        action="store_true",
+        help=f"run nothing: write what is kept under this name to {coding.DEFAULT_METRICS}",
+    )
     parser.add_argument(
         "--max-usd-total",
         type=Decimal,

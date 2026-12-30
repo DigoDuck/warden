@@ -101,3 +101,20 @@ O agente tem a ferramenta `run_command` e, nesses dois itens, não a chamou nenh
 sistema não diz quais checagens decidem o resultado. Dizer isso, ou devolver a evidência reprovada
 para mais uma iteração, é uma mudança de produto que altera este número, e fica para os
 experimentos da Fase 2.
+
+## Experimentos: estratégias de modelo e reviewers
+
+As mesmas dez tarefas, uma vez por braço: as três estratégias de roteamento e o modelo forte com menos
+esforço. Com `--self-review`, o coder também julga o próprio trabalho, sobre a mesma mudança que o
+reviewer independente julgou. O desenho está na
+[ADR-042](adr/ADR-042-routing-experiments.md).
+
+Rodar (gasta dinheiro): `make evals-experiment NAME=<nome> ARGS="--self-review"`, uma vez por rodada.
+Publicar as rodadas juntas: `make evals-publish NAME=<nome>`. O comando recusa ensaio, rodada
+interrompida e dataset incompleto.
+
+<!-- evals:experiment:begin -->
+
+Ainda não medido.
+
+<!-- evals:experiment:end -->
