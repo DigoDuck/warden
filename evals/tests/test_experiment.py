@@ -281,6 +281,68 @@ async def test_each_arm_runs_at_its_own_effort_the_self_review_included(
     assert client.efforts == ["high"] * 6 + ["medium"] * 2
 
 
+@pytest.mark.parametrize(
+    ("first_verdict", "asked", "kept"),
+    [
+        (False, ["first", "last"], (True, False, Decimal("0.03"))),
+        # It never reached the independent reviewer, so there is no opinion to compare with.
+        (None, ["last"], (None, False, Decimal("0.02"))),
+    ],
+)
+@aio
+async def test_the_coder_also_judges_the_attempt_that_was_thrown_away(
+    ctx: runner.Context,
+    monkeypatch: pytest.MonkeyPatch,
+    first_verdict: bool | None,
+    asked: list[str],
+    kept: tuple[bool | None, bool, Decimal],
+) -> None:
+    first, last = uuid.uuid4(), uuid.uuid4()
+    answers = {
+        first: ("first", experiment.SelfReview(True, Decimal("0.01"))),
+        last: ("last", experiment.SelfReview(False, Decimal("0.02"))),
+    }
+    order: list[str] = []
+
+    async def escalated(item: Item, *_: Any, **__: Any) -> ItemResult:
+        return _done(
+            item.id,
+            escalated=True,
+            task_id=last,
+            first_task_id=first,
+            first_verdict_passed=first_verdict,
+        )
+
+    async def reviews(_: Any, task_id: uuid.UUID, __: Any) -> experiment.SelfReview:
+        order.append(answers[task_id][0])
+        return answers[task_id][1]
+
+    monkeypatch.setattr(coding, "run_item", escalated)
+    monkeypatch.setattr(experiment, "self_review", reviews)
+    name = f"first-{uuid.uuid4().hex[:8]}"
+    await experiment.run(
+        _spec(name, self_review=True, arms={"cheap": ("cheap_first_escalate", "high")}),
+        _items("issue-01"),
+        ctx,
+        ctx.session_factory,
+        lambda item: lambda: FakeProvider([]),
+    )
+
+    assert order == asked
+    async with ctx.session_factory() as s:
+        row = (
+            await s.scalars(
+                select(EvalResult).join(EvalRun).where(EvalRun.experiment_id == name)
+            )
+        ).one()
+    assert (
+        row.first_self_verdict_passed,
+        row.self_verdict_passed,
+        row.self_review_cost_usd,
+    ) == kept
+    assert row.first_verdict_passed is first_verdict
+
+
 def test_by_default_the_experiment_has_the_four_arms() -> None:
     assert experiment.parse_arms(experiment.DEFAULT_ARMS) == ALL
 
@@ -337,6 +399,12 @@ async def test_a_rescued_item_is_one_success_scored_on_the_second_attempt(
         True,
         "SUCCEEDED",
     )
+    # The first attempt meets the same hidden test, so its rejection can be told fair or unfair.
+    assert (
+        result.first_verdict_passed,
+        result.first_gating_green,
+        result.first_hidden_passed,
+    ) == (False, True, False)
     # finish, then read_file + apply_patch + finish: both attempts are in the numbers.
     assert result.iterations == 4
     async with ctx.session_factory() as s:
@@ -344,6 +412,7 @@ async def test_a_rescued_item_is_one_success_scored_on_the_second_attempt(
             await s.scalars(select(Task).where(Task.experiment_id == "rescue"))
         )
     assert len(tasks) == 2
+    assert {result.first_task_id, result.task_id} == {t.id for t in tasks}
     for task in tasks:
         assert not _volume_exists(task.id)
 

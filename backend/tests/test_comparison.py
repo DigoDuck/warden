@@ -19,6 +19,10 @@ def _done(item: str, **values: Any) -> ScoredItem:
         "cost_usd": Decimal("0.20"),
         "review_cost_usd": Decimal("0.05"),
         "latency_s": 10.0,
+        "first_hidden_passed": None,
+        "first_gating_green": None,
+        "first_verdict_passed": None,
+        "first_self_verdict_passed": None,
     }
     return ScoredItem(item=item, **{**fields, **values})
 
@@ -74,6 +78,25 @@ def test_reviewers_are_scored_only_where_both_judged() -> None:
     assert [
         (r.verifier, r.judged, r.escaped_defects, r.false_rejections) for r in result.reviewers
     ] == [("independent", 3, 0, 1), ("coder_self", 3, 1, 0)]
+
+
+def test_the_attempt_an_escalation_threw_away_was_judged_too() -> None:
+    """It is where a cheap model's wrong code is, so leaving it out hides what a reviewer caught."""
+    rescued = _done(
+        "a",
+        escalated=True,
+        self_verdict_passed=True,
+        first_hidden_passed=False,
+        first_gating_green=True,
+        first_verdict_passed=False,
+        first_self_verdict_passed=True,
+    )
+    result = compare({"cheap": [rescued]})
+    assert [
+        (r.verifier, r.judged, r.escaped_defects, r.false_rejections) for r in result.reviewers
+    ] == [("independent", 2, 0, 0), ("coder_self", 2, 1, 0)]
+    # The item is still one task.
+    assert (result.arms["cheap"].scored, result.arms["cheap"].successes) == (1, 1)
 
 
 def test_no_self_review_is_no_comparison_of_reviewers() -> None:
