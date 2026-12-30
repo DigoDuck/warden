@@ -243,6 +243,29 @@ async def self_review(
     return SelfReview(passed, cost)
 
 
+async def _with_self_reviews(
+    ctx: runner.Context, result: ItemResult, provider: Callable[[], ModelProvider]
+) -> ItemResult:
+    asked = {
+        # Only where the independent reviewer also judged: alone, the answer compares to nothing.
+        "first_self_verdict_passed": result.first_task_id
+        if result.first_verdict_passed is not None
+        else None,
+        "self_verdict_passed": result.task_id,
+    }
+    for field, task_id in asked.items():
+        if task_id is None:
+            continue
+        review = await self_review(ctx.session_factory, task_id, provider())
+        if review is not None:
+            result = replace(
+                result,
+                **{field: review.passed},  # type: ignore[arg-type]
+                self_review_cost_usd=result.self_review_cost_usd + review.cost_usd,
+            )
+    return result
+
+
 # --------------------------------------------------------------------------------------
 # The runs
 # --------------------------------------------------------------------------------------
@@ -343,16 +366,8 @@ async def run(
                 result = await coding.run_item(
                     item, ctx, provider, experiment.budget, arm=arm
                 )
-                if experiment.self_review and result.task_id is not None:
-                    review = await self_review(
-                        ctx.session_factory, result.task_id, provider()
-                    )
-                    if review is not None:
-                        result = replace(
-                            result,
-                            self_verdict_passed=review.passed,
-                            self_review_cost_usd=review.cost_usd,
-                        )
+                if experiment.self_review:
+                    result = await _with_self_reviews(ctx, result, provider)
                 spent += result.cost_usd + result.self_review_cost_usd
             await _keep(results, run_ids[name], result)
             scored[name].append(result)

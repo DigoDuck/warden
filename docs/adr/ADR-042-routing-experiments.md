@@ -99,3 +99,5 @@ tarefas em cerca de duas horas com uma aba aberta. O span leva método, status e
 - **A tela só lê.** Um experimento sobe containers e gasta dinheiro, então começa num terminal, por
   quem tem a chave. O briefing previa `POST /evals/runs`; não foi criado.
 - Ensaios com o `FakeProvider` aparecem marcados como ensaio, na lista e no topo da página deles.
+
+A ADR-043 muda o que se mede numa escalada: a primeira tentativa também passa pelo teste oculto.

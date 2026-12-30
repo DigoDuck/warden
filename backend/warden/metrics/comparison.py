@@ -29,11 +29,38 @@ class ScoredItem:
     cost_usd: Decimal
     review_cost_usd: Decimal
     latency_s: float | None
+    # The change an escalation threw away: None without one.
+    first_hidden_passed: bool | None
+    first_gating_green: bool | None
+    first_verdict_passed: bool | None
+    first_self_verdict_passed: bool | None
 
     @classmethod
     def of(cls, item: str, source: object) -> "ScoredItem":
         names = [f.name for f in fields(cls) if f.name != "item"]
         return cls(item=item, **{name: getattr(source, name) for name in names})
+
+    def changes(self) -> "list[_Change]":
+        """Every change a reviewer judged for this item: two when it escalated."""
+        return [
+            _Change(
+                bool(self.first_hidden_passed),
+                bool(self.first_gating_green),
+                self.first_verdict_passed,
+                self.first_self_verdict_passed,
+            ),
+            _Change(
+                self.hidden_passed, self.gating_green, self.verdict_passed, self.self_verdict_passed
+            ),
+        ]
+
+
+@dataclass(frozen=True)
+class _Change:
+    hidden_passed: bool
+    gating_green: bool
+    independent: bool | None
+    coder_self: bool | None
 
 
 @dataclass(frozen=True)
@@ -91,18 +118,19 @@ def compare[Arm](by_arm: Mapping[Arm, Sequence[ScoredItem]]) -> Comparison[Arm]:
         scores[arm] = _score(kept)
 
     judged = [
-        r
+        change
         for rs in done.values()
         for r in rs
-        if r.verdict_passed is not None and r.self_verdict_passed is not None
+        for change in r.changes()
+        if change.independent is not None and change.coder_self is not None
     ]
     return Comparison(
         compared=[i for i in seen if times[i]],
         left_out=[i for i in seen if not times[i]],
         arms=scores,
         reviewers=[
-            _review_score("independent", [(r, r.verdict_passed) for r in judged]),
-            _review_score("coder_self", [(r, r.self_verdict_passed) for r in judged]),
+            _review_score("independent", [(c, c.independent) for c in judged]),
+            _review_score("coder_self", [(c, c.coder_self) for c in judged]),
         ]
         if judged
         else [],
@@ -144,16 +172,16 @@ def _score(items: Sequence[ScoredItem]) -> ArmScore:
     )
 
 
-def _review_score(verifier: str, judged: Sequence[tuple[ScoredItem, bool | None]]) -> ReviewerScore:
+def _review_score(verifier: str, judged: Sequence[tuple[_Change, bool | None]]) -> ReviewerScore:
     return ReviewerScore(
         verifier=verifier,
         judged=len(judged),
         escaped_defects=sum(
-            is_escaped_defect(passed, r.gating_green, r.hidden_passed) for r, passed in judged
+            is_escaped_defect(passed, c.gating_green, c.hidden_passed) for c, passed in judged
         ),
         # Refused with every check green and the hidden test passing. With a red check the task
         # was lost already, and refusing it is nobody's mistake.
         false_rejections=sum(
-            not passed and r.gating_green and r.hidden_passed for r, passed in judged
+            not passed and c.gating_green and c.hidden_passed for c, passed in judged
         ),
     )

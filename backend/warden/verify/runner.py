@@ -48,10 +48,11 @@ MAX_PATCH_CHARS = 100_000
 # ruff and mypy only parse files, so they get the same fixed deadline as a normal command.
 STATIC_CHECK_TIMEOUT = 120.0
 
-# Fixed argv, never built from model output. `--no-cache`/`--cache-dir=/dev/null` keep the
+# Fixed argv, never built from model output. The agent is told these (core/loop.py).
+# `--no-cache`/`--cache-dir=/dev/null` keep the
 # checks from writing cache directories into the workspace (they would be ignored by the
 # diff anyway, see IGNORED_DIRS, but a check has no business leaving files behind).
-_LINT_COMMANDS = (
+LINT_COMMANDS = (
     ["ruff", "check", "--no-cache", "."],
     ["ruff", "format", "--check", "--no-cache", "."],
 )
@@ -59,7 +60,7 @@ _LINT_COMMANDS = (
 # `__init__.py`, tests importing `src.app`) stops mypy with "source file found twice under
 # different module names" before it checks a single type. Verified against that repo, not
 # assumed.
-_TYPES_COMMANDS = (["mypy", "--cache-dir=/dev/null", "--explicit-package-bases", "."],)
+TYPES_COMMANDS = (["mypy", "--cache-dir=/dev/null", "--explicit-package-bases", "."],)
 # Same argv as the `run_tests` tool, so "the agent saw green" and "the control plane saw
 # green" are the same command. What differs is who ran it and when.
 _TESTS_COMMANDS = (["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"],)
@@ -287,9 +288,9 @@ class Verifier:
         if kind == "diff":
             return (await self._diff()).model_dump(mode="json")
         if kind == "lint":
-            evidence = await self._commands("lint", _LINT_COMMANDS, STATIC_CHECK_TIMEOUT)
+            evidence = await self._commands("lint", LINT_COMMANDS, STATIC_CHECK_TIMEOUT)
         elif kind == "types":
-            evidence = await self._commands("types", _TYPES_COMMANDS, STATIC_CHECK_TIMEOUT)
+            evidence = await self._commands("types", TYPES_COMMANDS, STATIC_CHECK_TIMEOUT)
         elif kind == "tests":
             evidence = await self._commands("tests", _TESTS_COMMANDS, RUN_TESTS_TIMEOUT)
         else:

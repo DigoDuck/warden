@@ -292,6 +292,12 @@ class ItemResult:
     self_review_cost_usd: Decimal = Decimal(0)
     # The attempt that was scored, in the scratch database.
     task_id: uuid.UUID | None = None
+    # The attempt an escalation replaced (ADR-043): None without one.
+    first_task_id: uuid.UUID | None = None
+    first_hidden_passed: bool | None = None
+    first_gating_green: bool | None = None
+    first_verdict_passed: bool | None = None
+    first_self_verdict_passed: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -493,8 +499,8 @@ def render_comparison(result: Comparison[str]) -> str:
         lines += [
             "",
             (
-                f"Os dois reviewers sobre as mesmas {result.reviewers[0].judged} mudanças. "
-                "Rejeição indevida: recusou com os checks verdes e o teste oculto passando."
+                f"Os dois reviewers sobre as mesmas {result.reviewers[0].judged} mudanças, "
+                "incluindo as que uma escalada descartou. Rejeição indevida: recusou com os checks verdes e o teste oculto passando."
             ),
             "",
             "| Reviewer | Julgadas | Escaped defects | Rejeições indevidas |",

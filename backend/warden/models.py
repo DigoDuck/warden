@@ -504,3 +504,9 @@ class EvalResult(Base):
     latency_s: Mapped[float | None] = mapped_column(Float, default=None)
     iterations: Mapped[int] = mapped_column(Integer, default=0)
     tool_calls: Mapped[int] = mapped_column(Integer, default=0)
+    # The attempt an escalation replaced (ADR-043). NULL without an escalation, and in the rounds
+    # from before it was measured.
+    first_hidden_passed: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    first_gating_green: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    first_verdict_passed: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    first_self_verdict_passed: Mapped[bool | None] = mapped_column(Boolean, default=None)

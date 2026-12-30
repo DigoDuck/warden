@@ -70,6 +70,8 @@ class Decision(BaseModel):
     reason: str
     scopes: list[str] = Field(default_factory=list)
     policy_hash: str
+    # Denied because the call could not be read, not because a rule or the default forbids it.
+    unreadable: bool = False
 
 
 class Rule(BaseModel):
