@@ -9,17 +9,20 @@ import pathlib
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import pytest_asyncio
+from anthropic import AnthropicError, AsyncAnthropic
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from warden.core import events
 from warden.core.loop import SYSTEM_PROMPT, Budget
 from warden.core.worker import POLICY_FILE
 from warden.models import EvalResult, EvalRun, ModelCall, Task, User, Verdict
+from warden.plan.planner import ProviderPlanner
 from warden.policy.engine import load_policy
+from warden.providers.anthropic import AnthropicProvider, Effort
 from warden.providers.base import (
     Completion,
     Message,
@@ -30,6 +33,7 @@ from warden.providers.base import (
 )
 from warden.providers.fake import FakeProvider
 from warden.providers.router import ModelTiers, RoutingStrategy
+from warden.verify.reviewer import ProviderReviewer
 
 from evals import coding, experiment, runner
 from evals.coding_checks import Item, ItemResult, load_items, render_comparison
@@ -37,11 +41,12 @@ from evals.coding_checks import Item, ItemResult, load_items, render_comparison
 aio = pytest.mark.asyncio(loop_scope="module")
 sandbox_test = pytest.mark.sandbox
 
-ALL: tuple[RoutingStrategy, ...] = (
-    "frontier_always",
-    "capability_based",
-    "cheap_first_escalate",
-)
+ALL: dict[str, tuple[RoutingStrategy, Effort]] = {
+    "frontier_always": ("frontier_always", "high"),
+    "capability_based": ("capability_based", "high"),
+    "cheap_first_escalate": ("cheap_first_escalate", "high"),
+    "frontier_always:medium": ("frontier_always", "medium"),
+}
 TIERS = ModelTiers("fake-model", "fake-model")
 BUDGET = Budget(max_iterations=30, max_usd=Decimal("1.00"), max_seconds=300.0)
 
@@ -76,7 +81,7 @@ def _spec(name: str, **values: Any) -> experiment.Experiment:
     fields: dict[str, Any] = {
         "name": name,
         "dataset": "coding_v1",
-        "strategies": ALL,
+        "arms": ALL,
         "provider": "fake",
         "tiers": TIERS,
         "budget": BUDGET,
@@ -101,24 +106,24 @@ async def test_every_strategy_gets_an_item_before_the_next_item_starts(
     async def scored(item: Item, *_: Any, arm: coding.Arm, **__: Any) -> ItemResult:
         ran.append((item.id, arm.strategy))
         return ItemResult(
-            id=item.id, state="done", success=True, cost_usd=Decimal("0.50")
+            id=item.id, state="done", success=True, cost_usd=Decimal("0.40")
         )
 
     monkeypatch.setattr(coding, "run_item", scored)
     name = f"order-{uuid.uuid4().hex[:8]}"
 
     results = await experiment.run(
-        _spec(name, total_cap=Decimal("1.60")),
+        _spec(name, total_cap=Decimal("1.70")),
         _items("issue-01", "issue-09", "issue-02"),
         ctx,
         ctx.session_factory,
         lambda item: lambda: FakeProvider([]),
     )
 
-    # 1.50 after the first item, 3.00 after the second: the third never starts, for anybody.
-    assert ran == [(i, s) for i in ("issue-01", "issue-02") for s in ALL]
-    for strategy in ALL:
-        assert [(r.id, r.state) for r in results[strategy]] == [
+    # 1.60 after the first item, 3.20 after the second: the third never starts, for anybody.
+    assert ran == [(i, s) for i in ("issue-01", "issue-02") for s, _ in ALL.values()]
+    for arm in ALL:
+        assert [(r.id, r.state) for r in results[arm]] == [
             ("issue-01", "done"),
             ("issue-02", "done"),
             ("issue-09", "skipped"),
@@ -128,14 +133,15 @@ async def test_every_strategy_gets_an_item_before_the_next_item_starts(
         runs = list(
             await s.scalars(select(EvalRun).where(EvalRun.experiment_id == name))
         )
-        assert {r.strategy for r in runs} == set(ALL)
+        # The two runs of the same strategy are told apart by their effort.
+        assert {(r.strategy, r.effort) for r in runs} == set(ALL.values())
         assert all(r.finished_at is not None for r in runs)
         kept = await s.scalar(
             select(func.count())
             .select_from(EvalResult)
             .where(EvalResult.run_id.in_([r.id for r in runs]))
         )
-    assert kept == 9
+    assert kept == 12
 
 
 @aio
@@ -155,7 +161,7 @@ async def test_a_run_that_dies_keeps_what_it_measured_and_says_it_did_not_finish
     name = f"dies-{uuid.uuid4().hex[:8]}"
     with pytest.raises(KeyboardInterrupt):
         await experiment.run(
-            _spec(name, strategies=("frontier_always",)),
+            _spec(name, arms={"frontier_always": ALL["frontier_always"]}),
             _items("issue-01", "issue-02"),
             ctx,
             ctx.session_factory,
@@ -167,6 +173,57 @@ async def test_a_run_that_dies_keeps_what_it_measured_and_says_it_did_not_finish
         (kept,) = await s.scalars(select(EvalResult).where(EvalResult.run_id == run.id))
     assert run.finished_at is None
     assert (kept.item, kept.cost_usd) == ("issue-01", Decimal("0.250000"))
+
+
+# --------------------------------------------------------------------------------------
+# The strong model at a lower effort, instead of a cheaper model
+# --------------------------------------------------------------------------------------
+
+
+class _Client:
+    """Stands where the SDK's client does: keeps what would be sent and sends nothing."""
+
+    def __init__(self) -> None:
+        self.efforts: list[str] = []
+        self.messages = self
+        self.with_raw_response = self
+
+    async def create(self, **sent: Any) -> None:
+        self.efforts.append(sent["output_config"]["effort"])
+        raise AnthropicError("not sent")
+
+
+@pytest.mark.parametrize(
+    ("effort", "sent"),
+    [("medium", ["medium", "medium", "high"]), ("high", ["high", "high", "high"])],
+)
+@aio
+async def test_a_lower_effort_is_the_coders_and_never_the_reviewers(
+    effort: Effort, sent: list[str]
+) -> None:
+    """A shallower judge would let more through, and the arm would look better for it."""
+    client = _Client()
+    strong = AnthropicProvider(cast(AsyncAnthropic, client), model="claude-opus-5-5")
+    provider = experiment.at_effort(lambda: strong, effort)()
+
+    asks = (
+        lambda: provider.generate([UserMessage(text="do it")]),
+        lambda: ProviderPlanner(provider).plan("do it"),
+        lambda: ProviderReviewer(provider).review("do it", {}),
+    )
+    for ask in asks:
+        with pytest.raises(ProviderError):
+            await ask()
+    assert client.efforts == sent
+
+
+def test_by_default_the_experiment_has_the_four_arms() -> None:
+    assert experiment.parse_arms(experiment.DEFAULT_ARMS) == ALL
+
+
+def test_a_scripted_model_has_no_effort_to_lower() -> None:
+    scripted = FakeProvider([])
+    assert experiment.at_effort(lambda: scripted, "medium")() is scripted
 
 
 # --------------------------------------------------------------------------------------
@@ -453,8 +510,10 @@ def test_the_two_reviewers_are_scored_on_the_same_changes() -> None:
     ("argv", "message"),
     [
         (["two words"], "experiment name"),
-        (["ok", "--strategies", "cheapest_ever"], "cheapest_ever"),
-        (["ok", "--strategies", "frontier_always,frontier_always"], "twice"),
+        (["ok", "--arms", "cheapest_ever"], "cheapest_ever"),
+        (["ok", "--arms", "frontier_always:lazy"], "frontier_always:lazy"),
+        # `high` is what an arm without an effort runs at, so these are the same arm.
+        (["ok", "--arms", "frontier_always,frontier_always:high"], "twice"),
         (["ok", "--only", "issue-99"], "issue-99"),
     ],
 )

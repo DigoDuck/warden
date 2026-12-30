@@ -148,6 +148,7 @@ def _eval_run(**values: str) -> EvalRun:
         "strategy": "frontier_always",
         "provider": "fake",
         "strong_model": "fake-model",
+        "effort": "high",
         "git_sha": "abc1234",
     }
     return EvalRun(**{**fields, **values})
@@ -163,9 +164,12 @@ async def test_an_eval_run_has_one_result_per_item(session: AsyncSession) -> Non
         await session.flush()
 
 
-async def test_an_eval_run_is_of_a_known_strategy(session: AsyncSession) -> None:
-    session.add(_eval_run(strategy="cheapest_ever"))
-    with pytest.raises(IntegrityError, match="ck_eval_runs_strategy"):
+@pytest.mark.parametrize(("column", "value"), [("strategy", "cheapest_ever"), ("effort", "lazy")])
+async def test_an_eval_run_is_of_a_known_strategy_and_effort(
+    session: AsyncSession, column: str, value: str
+) -> None:
+    session.add(_eval_run(**{column: value}))
+    with pytest.raises(IntegrityError, match=f"ck_eval_runs_{column}"):
         await session.flush()
 
 
