@@ -136,9 +136,9 @@ evals-experiment: sandbox-image
 evals-publish:
 	$(UV_ROOT) python -m evals.experiment "$(NAME)" --publish
 
-# The independent reviewer against the coder judging itself, on changes with planted defects
-# (ADR-044). Two paid calls per change, 30 changes, unless PROVIDER=fake. Publishes the table to
-# docs/metrics.md only when both judged the whole dataset.
+# The independent reviewer, the same one shown the changed files whole, and the coder judging
+# itself, on changes with planted defects (ADR-044). Three paid calls per change, 30 changes,
+# unless PROVIDER=fake. Publishes the table to docs/metrics.md only when the three judged it all.
 evals-reviewers: sandbox-image
 	$(UV_ROOT) python -m evals.reviewers --provider $(PROVIDER) $(ARGS)
 

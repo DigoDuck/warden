@@ -243,7 +243,7 @@ async def self_review(
     return SelfReview(passed, cost)
 
 
-async def with_self_reviews(
+async def _with_self_reviews(
     ctx: runner.Context, result: ItemResult, provider: Callable[[], ModelProvider]
 ) -> ItemResult:
     asked = {
@@ -367,7 +367,7 @@ async def run(
                     item, ctx, provider, experiment.budget, arm=arm
                 )
                 if experiment.self_review:
-                    result = await with_self_reviews(ctx, result, provider)
+                    result = await _with_self_reviews(ctx, result, provider)
                 spent += result.cost_usd + result.self_review_cost_usd
             await _keep(results, run_ids[name], result)
             scored[name].append(result)

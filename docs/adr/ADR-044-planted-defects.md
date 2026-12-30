@@ -28,8 +28,9 @@ custo. O diff e a evidência que os reviewers leem saem do control plane, não d
 independente é o de produção, chamado pelo worker no lugar de sempre.
 
 **A autoavaliação é o mesmo modelo, na conversa em que o roteiro fez o trabalho.** Os turnos do roteiro
-são gravados no formato da API, e o modelo os recebe como seus. Mesmo modelo, mesma mudança, mesma
-evidência: o que muda é de quem o trabalho parece ser.
+são gravados no formato da API, e o modelo os recebe como seus. Mesmo modelo e mesma mudança. A
+primeira versão desta ADR dizia que só mudava de quem o trabalho parece ser. Estava errado: muda também
+o que cada um consegue ver. O adendo corrige isso com um terceiro juiz.
 
 **A execução para se uma mudança não for o que o dataset diz**, e só publica a tabela com os dois
 vereditos sobre as 30. Os vereditos e os motivos vão para `evals/results/*.jsonl`, uma linha por
@@ -37,7 +38,7 @@ mudança assim que é julgada, porque o banco dos evals é descartado pela rodad
 
 ## Consequências
 
-- São 60 chamadas pagas por rodada, estimadas entre US$ 2 e US$ 4. O teto padrão é US$ 5.
+- São 90 chamadas pagas por rodada (60 antes do adendo), cerca de US$ 3. O teto padrão é US$ 5.
 - O comando usa um banco descartável próprio (`warden_evals_reviewers`) e não apaga as tarefas do
   último `make evals-experiment`.
 - Os resultados não vão para `eval_results` nem para a tela Evals, que comparam estratégias. Aqui não há
@@ -68,3 +69,35 @@ mudança assim que é julgada, porque o banco dos evals é descartado pela rodad
   visíveis pegam ou que não violam nada escrito, e cada um teria que ser conferido à mão de qualquer
   forma.
 - **Mostrar o defeito aos dois como trabalho de outro.** Compararia dois prompts, sem nada de autoria.
+
+## Adendo: um terceiro juiz (2026-12-30, PR `fix/reviewer-context`)
+
+Um piloto pago de três mudanças (`--only issue-01`, US$ 0,19) mostrou um defeito no experimento:
+
+| Mudança | `independent` | `coder_self` |
+|---|---|---|
+| `issue-01/correct` | recusou | aprovou |
+| `issue-01/second-delete-204` | recusou | recusou |
+| `issue-01/other-404-shape` | aprovou | recusou |
+
+A issue pede um 404 no formato que o `GET` já usa, e o `GET` não aparece no diff. O independente recusou
+a mudança certa dizendo isso ("The GET handler isn't in the diff, so nothing shows the two match") e
+aprovou a errada sem apontar nada. O coder tinha lido o arquivo. A comparação misturava autoria com
+contexto.
+
+**Entra `independent_with_files`: o mesmo reviewer, com o mesmo prompt, que lê também os arquivos
+alterados inteiros.** Contra `independent`, mede o que vale mostrar os arquivos. Contra `coder_self`,
+mede o que vale a independência, com o contexto quase igualado.
+
+**O terceiro juiz não substitui nenhum.** O desenho mudou depois de o independente ir mal, e trocar o
+juiz que perdeu por um mais forte seria escolher o resultado. Os três são publicados, com os números que
+derem. O dataset também não mudou.
+
+- **O reviewer de produção continua lendo só o diff.** Se os números mostrarem que os arquivos ajudam,
+  mudar isso é outra decisão, com outra ADR: aumenta o custo de toda tarefa, e a ADR-010 define o que o
+  reviewer pode ver.
+- **O contexto não fica idêntico.** O coder ainda viu os arquivos antes da mudança, os testes que já
+  existiam, a saída dos próprios comandos e o resumo em que afirma ter terminado.
+- **Testes fracos também pesam.** No piloto, parte da recusa da mudança certa foi por faltarem testes,
+  o que vale igualmente para as defeituosas. Um reviewer que recusa por isso acerta nos defeitos pelo
+  motivo errado. A coluna das mudanças certas recusadas é o que denuncia esse caso.

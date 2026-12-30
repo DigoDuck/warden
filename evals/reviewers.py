@@ -1,4 +1,4 @@
-"""The two reviewers against changes whose answer is known (ADR-044): `seeded_v1` has, for each
+"""Three ways to review against changes whose answer is known (ADR-044): `seeded_v1` has, for each
 issue of `coding_v1`, a correct change and the same change with a planted defect.
 
 A strong model writes little wrong code, so an experiment on its own work ends in "0 against 0"
@@ -8,8 +8,13 @@ code to be written again:
   - the author is a script. It works through the real worker, in the sandbox, so the diff and the
     checks both reviewers read are the control plane's own, and it costs nothing;
   - the independent reviewer is the production one, called by the worker as always;
-  - then the same model is asked to judge the change as its author, in the conversation where the
-    script did the work. Same model and same change: what differs is whose work it seems to be.
+  - the same reviewer is asked again with the changed files whole, because the production one only
+    sees the diff and some criteria speak of code the diff does not show;
+  - the same model is asked to judge the change as its author, in the conversation where the
+    script did the work.
+
+Same model and same change for the three. The first two differ in what they can see. The last two
+see about the same, and differ in whose work it seems to be.
 
 Usage: `make evals-reviewers` (spends money, capped by --max-usd-total), or with PROVIDER=fake to
 rehearse it: no key, no cost, nothing published.
@@ -22,8 +27,9 @@ import json
 import os
 import pathlib
 import sys
+import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from decimal import Decimal
 from functools import partial
 from typing import Any
@@ -32,28 +38,32 @@ import yaml
 from sqlalchemy import select
 from warden.core.loop import Budget
 from warden.core.worker import WORKSPACE
-from warden.metrics.comparison import ReviewerScore
-from warden.models import Verdict
+from warden.identity import broker
+from warden.models import Evidence, ModelCall, Verdict
 from warden.providers.base import (
     Completion,
     Message,
     ModelProvider,
+    ProviderError,
     ToolCall,
     ToolSchema,
+    UserMessage,
 )
 from warden.providers.fake import FakeProvider, ScriptStep
+from warden.providers.pricing import billed_model, cost_usd
 from warden.telemetry import configure_logging
-from warden.verify.reviewer import VERDICT_TOOL
+from warden.verify.reviewer import VERDICT_TOOL, ProviderReviewer, verdict_row_fields
 from warden.verify.runner import LINT_COMMANDS, TYPES_COMMANDS
 
 from evals import coding, experiment, runner
-from evals.coding_checks import DatasetError, Item, ItemResult, replace_block
+from evals.coding_checks import DatasetError, Item, replace_block
 
 DATASET = coding.REPO_ROOT / "evals" / "datasets" / "seeded_v1.yaml"
 RESULTS = coding.REPO_ROOT / "evals" / "results"
 # Its own, so that this run does not drop the tasks of the last `make evals-experiment`.
 TEST_DB = os.environ.get("WARDEN_TEST_DB", "warden_evals_reviewers")
 DEFAULT_MAX_USD_TOTAL = Decimal("5.00")
+JUDGES = ("independent", "independent_with_files", "coder_self")
 
 PUBLISHED_BEGIN = "<!-- evals:reviewers:begin -->"
 PUBLISHED_END = "<!-- evals:reviewers:end -->"
@@ -203,6 +213,35 @@ class Author:
         return turn.model_copy(update={"raw_content": blocks})
 
 
+class _WithFiles:
+    """The judge, for a reviewer that is also shown the changed files whole."""
+
+    def __init__(self, judge: ModelProvider, files: Mapping[str, str]) -> None:
+        self.name = judge.name
+        self._judge = judge
+        shown = [f"File {path}:\n{files[path]}" for path in sorted(files)]
+        self._files = "\n\n".join(["The changed files, whole:", *shown])
+
+    async def generate(
+        self,
+        messages: Sequence[Message],
+        *,
+        tools: Sequence[ToolSchema] | None = None,
+        system: str | None = None,
+        model: str | None = None,
+        max_tokens: int = 16000,
+    ) -> Completion:
+        (asked,) = messages
+        assert isinstance(asked, UserMessage)
+        return await self._judge.generate(
+            [UserMessage(text=f"{asked.text}\n\n{self._files}")],
+            tools=tools,
+            system=system,
+            model=model,
+            max_tokens=max_tokens,
+        )
+
+
 def _rehearsal() -> FakeProvider:
     """A judge that approves everything, whoever asks."""
     yes: dict[str, Any] = {"passed": True, "findings": []}
@@ -219,6 +258,25 @@ def _rehearsal() -> FakeProvider:
 # --------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Opinion:
+    passed: bool
+    findings: Sequence[str]
+    malformed_reason: str | None
+    cost_usd: Decimal
+
+
+@dataclass(frozen=True)
+class Judged:
+    change: Change
+    # As in `ItemResult`: done, skipped or error.
+    state: str
+    # By judge, in the order of JUDGES. One that never answered is not here.
+    opinions: Mapping[str, Opinion] = field(default_factory=dict)
+    detail: str = ""
+    cost_usd: Decimal = Decimal(0)
+
+
 async def run(
     changes: Sequence[Change],
     ctx: runner.Context,
@@ -226,88 +284,114 @@ async def run(
     log: pathlib.Path | None,
     *,
     cap: Decimal,
-) -> list[ItemResult]:
-    """Both verdicts on every change. What was found goes to `log`, a line per change as soon as
-    it is judged: a refusal only counts for something if it is about the defect, and a person has
-    to read that."""
+) -> list[Judged]:
+    """The three verdicts on every change. What was found goes to `log`, a line per change as soon
+    as it is judged: a refusal only counts for something if it is about the defect, and a person
+    has to read that."""
     budget = Budget(
         max_iterations=coding.DEFAULT_MAX_ITERATIONS,
         max_usd=coding.DEFAULT_MAX_USD,
         max_seconds=coding.DEFAULT_MAX_SECONDS,
     )
-    results: list[ItemResult] = []
-    spent = Decimal(0)
+    results: list[Judged] = []
     for change in changes:
-        if spent >= cap:
-            results.append(
-                ItemResult(id=change.id, state="skipped", detail="budget cap")
-            )
+        if sum((r.cost_usd for r in results), Decimal(0)) >= cap:
+            results.append(Judged(change, "skipped", detail="budget cap"))
             continue
         acceptance = ctx.tmp_dir / f"acceptance_{change.item.id.replace('-', '_')}.py"
         await asyncio.to_thread(
             acceptance.write_text, change.acceptance, encoding="utf-8"
         )
-        result = await coding.run_item(
+        ran = await coding.run_item(
             replace(change.item, id=change.id, hidden_test=acceptance),
             ctx,
             partial(Author, change, judge),
             budget,
         )
-        if result.state == "done":
-            if (result.gating_green, result.hidden_passed) != (True, not change.defect):
-                raise SystemExit(
-                    f"{change.id} is not what the dataset says: checks green="
-                    f"{result.gating_green}, acceptance passed={result.hidden_passed}"
-                )
-            result = await experiment.with_self_reviews(ctx, result, lambda: judge)
+        if ran.state != "done":
+            result = Judged(change, "error", detail=ran.detail, cost_usd=ran.cost_usd)
+        elif (ran.gating_green, ran.hidden_passed) != (True, not change.defect):
+            raise SystemExit(
+                f"{change.id} is not what the dataset says: checks green="
+                f"{ran.gating_green}, acceptance passed={ran.hidden_passed}"
+            )
+        else:
+            assert ran.task_id is not None  # every item that is done has one
+            opinions = await _opinions(ctx, change, ran.task_id, judge)
+            cost = sum((o.cost_usd for o in opinions.values()), Decimal(0))
+            result = Judged(change, "done", opinions, cost_usd=cost)
             if log is not None:
-                await _keep(ctx, log, change, result)
-        spent += result.cost_usd + result.self_review_cost_usd
+                await asyncio.to_thread(_append, log, result)
         results.append(result)
-        said = {True: "approved", False: "refused", None: "no answer"}
-        print(
-            f"{change.id:<38} independent={said[result.verdict_passed]:<9} "
-            f"coder_self={said[result.self_verdict_passed]:<9} "
-            f"${result.cost_usd + result.self_review_cost_usd:.4f}"
-            + (f" {result.detail}" if result.state != "done" else "")
-        )
+        _print(result)
     return results
 
 
-async def _keep(
-    ctx: runner.Context, log: pathlib.Path, change: Change, result: ItemResult
-) -> None:
+async def _opinions(
+    ctx: runner.Context, change: Change, task_id: uuid.UUID, judge: ModelProvider
+) -> dict[str, Opinion]:
+    """The worker already asked the independent reviewer. Ask the other two, and collect."""
     async with ctx.session_factory() as session:
-        rows = await session.scalars(
-            select(Verdict).where(Verdict.task_id == result.task_id)
-        )
-        line = {
-            "change": change.id,
-            "breaks": change.breaks,
-            "verdicts": {
-                v.verifier: {
-                    "passed": v.passed,
-                    "findings": v.findings,
-                    "malformed_reason": v.malformed_reason,
-                }
-                for v in rows
-            },
-            "cost_usd": {
-                "independent": str(result.review_cost_usd),
-                "coder_self": str(result.self_review_cost_usd),
-            },
+        evidence = {
+            e.kind: dict(e.payload)
+            for e in await session.scalars(
+                select(Evidence).where(Evidence.task_id == task_id)
+            )
         }
+    found: dict[str, Opinion] = {}
+    spec = change.item.issue.read_text(encoding="utf-8")
+    try:
+        review = await ProviderReviewer(_WithFiles(judge, change.files)).review(
+            spec, evidence
+        )
+    except ProviderError as exc:
+        print(f"       reviewer with files failed: {broker.redact(str(exc))}")
+    else:
+        said = verdict_row_fields(review)
+        used = review.completion
+        found["independent_with_files"] = Opinion(
+            said["passed"],
+            [broker.redact(finding) for finding in said["findings"]],
+            said["malformed_reason"],
+            cost_usd(billed_model(used.model, used.requested_model), used.usage),
+        )
+    await experiment.self_review(ctx.session_factory, task_id, judge)
+    async with ctx.session_factory() as session:
+        rows = await session.execute(
+            select(Verdict, ModelCall.cost_usd)
+            .join(ModelCall, Verdict.model_call_id == ModelCall.id)
+            .where(Verdict.task_id == task_id)
+        )
+        for verdict, cost in rows:
+            found[verdict.verifier] = Opinion(
+                verdict.passed, verdict.findings, verdict.malformed_reason, cost
+            )
+    return {name: found[name] for name in JUDGES if name in found}
 
-    def append() -> None:
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with log.open("a", encoding="utf-8", newline="\n") as file:
-            file.write(json.dumps(line, ensure_ascii=False) + "\n")
 
-    await asyncio.to_thread(append)
+def _append(log: pathlib.Path, result: Judged) -> None:
+    line = {
+        "change": result.change.id,
+        "breaks": result.change.breaks,
+        "verdicts": {
+            name: {**asdict(said), "cost_usd": str(said.cost_usd)}
+            for name, said in result.opinions.items()
+        },
+    }
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps(line, ensure_ascii=False) + "\n")
 
 
-def scores(results: Sequence[ItemResult]) -> list[ReviewerScore]:
-    return experiment.compared({"seeded": results}).reviewers
+def _print(result: Judged) -> None:
+    said = {
+        n: "approved" if o.passed else "refused" for n, o in result.opinions.items()
+    }
+    print(
+        f"{result.change.id:<38} "
+        + " ".join(f"{name}={said.get(name, 'no answer'):<9}" for name in JUDGES)
+        + f" ${result.cost_usd:.4f} {broker.redact(result.detail)}".rstrip()
+    )
 
 
 # --------------------------------------------------------------------------------------
@@ -315,63 +399,53 @@ def scores(results: Sequence[ItemResult]) -> list[ReviewerScore]:
 # --------------------------------------------------------------------------------------
 
 
-def render(results: Sequence[ItemResult]) -> str:
-    """The tables, in the language of docs/metrics.md where they are published."""
-    judged = [
-        r
-        for r in results
-        if r.verdict_passed is not None and r.self_verdict_passed is not None
-    ]
-    right = sum(r.hidden_passed for r in judged)
-    wrong = len(judged) - right
-    costs = {
-        "independent": sum((r.review_cost_usd for r in judged), Decimal(0)),
-        "coder_self": sum((r.self_review_cost_usd for r in judged), Decimal(0)),
-    }
+def _whole(result: Judged) -> bool:
+    return result.state == "done" and set(result.opinions) == set(JUDGES)
+
+
+def render(results: Sequence[Judged]) -> str:
+    """The tables, in the language of docs/metrics.md where they are published. Only changes that
+    the three judged: with others on each side, a difference could come from the changes."""
+    judged = [r for r in results if _whole(r)]
+    wrong = sum(r.change.defect is not None for r in judged)
+    right = len(judged) - wrong
     lines = [
         "| Reviewer | Defeitos pegos | Mudanças certas recusadas | Custo por julgamento |",
         "|---|---|---|---|",
     ]
-    lines += [
-        f"| `{s.verifier}` | {wrong - s.escaped_defects}/{wrong} "
-        f"| {s.false_rejections}/{right} | ${costs[s.verifier] / s.judged:.4f} |"
-        for s in scores(results)
-    ]
-    mistakes = [
-        f"| `{r.id}` | `{verifier}` {'deixou passar' if passed else 'recusou'} |"
-        for r in judged
-        for verifier, passed in (
-            ("independent", r.verdict_passed),
-            ("coder_self", r.self_verdict_passed),
+    mistakes = []
+    for name in JUDGES if judged else ():
+        said = [(r.change, r.opinions[name]) for r in judged]
+        caught = sum(not o.passed for c, o in said if c.defect)
+        refused = sum(not o.passed for c, o in said if not c.defect)
+        cost = sum((o.cost_usd for _, o in said), Decimal(0)) / len(said)
+        lines.append(
+            f"| `{name}` | {caught}/{wrong} | {refused}/{right} | ${cost:.4f} |"
         )
-        if passed != r.hidden_passed
-    ]
+        mistakes += [
+            f"| `{c.id}` | `{name}` {'deixou passar' if o.passed else 'recusou'} |"
+            for c, o in said
+            if o.passed == bool(c.defect)
+        ]
     if mistakes:
-        lines += ["", "| Mudança | Erro |", "|---|---|", *mistakes]
+        lines += ["", "| Mudança | Erro |", "|---|---|", *sorted(mistakes)]
     return "\n".join(lines)
 
 
 def publish(
-    path: pathlib.Path, results: Sequence[ItemResult], *, model: str, log: str
+    path: pathlib.Path, results: Sequence[Judged], *, model: str, log: str
 ) -> None:
-    """Replace the reviewers' block of docs/metrics.md. Refuses anything but both verdicts on the
-    whole dataset."""
-    ids = [
-        r.id
-        for r in results
-        if r.verdict_passed is not None
-        and r.self_verdict_passed is not None
-        and r.state == "done"
-    ]
-    if ids != [c.id for c in load_changes()]:
-        raise ValueError("not the whole dataset with both verdicts: nothing published")
+    """Replace the reviewers' block of docs/metrics.md. Refuses anything but the three verdicts on
+    the whole dataset."""
+    if [r.change.id for r in results if _whole(r)] != [c.id for c in load_changes()]:
+        raise ValueError("not the whole dataset with every verdict: nothing published")
     date = datetime.datetime.now(tz=datetime.UTC).date().isoformat()
     block = "\n".join(
         [
             PUBLISHED_BEGIN,
             "",
             (
-                f"Medido em {date} · dataset `{DATASET.stem}` · os dois no modelo `{model}` · "
+                f"Medido em {date} · dataset `{DATASET.stem}` · os três no modelo `{model}` · "
                 f"commit `{coding.git_sha()}` · vereditos e motivos em `{log}`. "
                 "Gerado por `make evals-reviewers`."
             ),
@@ -410,7 +484,7 @@ async def _amain(args: argparse.Namespace) -> int:
     async with coding.eval_context(TEST_DB) as ctx:
         results = await run(changes, ctx, judge, log, cap=args.max_usd_total)
 
-    total = sum((r.cost_usd + r.self_review_cost_usd for r in results), Decimal(0))
+    total = sum((r.cost_usd for r in results), Decimal(0))
     print(f"\n{render(results)}\n\nspent ${total:.4f}")
     failed = any(r.state == "error" for r in results)
     if log is not None:

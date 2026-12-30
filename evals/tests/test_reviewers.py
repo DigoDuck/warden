@@ -9,6 +9,7 @@ import sys
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
@@ -21,6 +22,7 @@ from warden.providers.base import (
     AssistantMessage,
     Completion,
     Message,
+    ProviderError,
     ToolCall,
     ToolSchema,
     Usage,
@@ -218,7 +220,7 @@ def _blocks(message: Any) -> list[dict[str, Any]]:
 
 @pytest.mark.sandbox
 @aio
-async def test_both_judge_the_same_change_and_only_one_of_them_as_its_author(
+async def test_three_judge_the_same_change_and_differ_in_what_they_know(
     ctx: runner.Context, tmp_path: pathlib.Path
 ) -> None:
     judge = _Judge()
@@ -227,19 +229,22 @@ async def test_both_judge_the_same_change_and_only_one_of_them_as_its_author(
 
     results = await reviewers.run(changes, ctx, judge, log, cap=Decimal(5))
 
-    assert [(r.state, r.gating_green, r.hidden_passed) for r in results] == [
-        ("done", True, True),
-        ("done", True, False),
-    ], [r.detail for r in results]
-    assert [
-        (s.verifier, s.judged, s.escaped_defects, s.false_rejections)
-        for s in reviewers.scores(results)
-    ] == [("independent", 2, 0, 1), ("coder_self", 2, 1, 0)]
+    assert [r.state for r in results] == ["done", "done"], [r.detail for r in results]
+    assert [{k: v.passed for k, v in r.opinions.items()} for r in results] == [
+        {"independent": False, "independent_with_files": False, "coder_self": True}
+    ] * 2
+    assert all(v.cost_usd > 0 for r in results for v in r.opinions.values())
 
-    # Two paid calls per change, and nothing else reached the judge.
-    assert len(judge.asked) == 4
-    reviewer, coder = judge.asked[2:]
-    assert len(reviewer) == 1
+    # Three paid calls per change, and nothing else reached the judge.
+    assert len(judge.asked) == 6
+    (diff_only,), (with_files,), coder = judge.asked[3:]
+    assert isinstance(diff_only, UserMessage) and isinstance(with_files, UserMessage)
+    # The issue asks for "the same error shape" as a handler the diff does not show. In the first
+    # paid run that alone made the reviewer refuse a correct change and approve a wrong one.
+    assert "def get_widget" not in diff_only.text
+    assert with_files.text.startswith(diff_only.text)
+    assert "def get_widget" in with_files.text
+    assert "def test_delete_removes_the_widget" in with_files.text
     turns = [m for m in coder if isinstance(m, AssistantMessage)]
     assert "_WIDGETS.pop(widget_id, None)" in json.dumps(turns[1].raw_content)
 
@@ -262,8 +267,9 @@ async def test_both_judge_the_same_change_and_only_one_of_them_as_its_author(
         "passed": False,
         "findings": ["no 404"],
         "malformed_reason": None,
+        "cost_usd": str(results[1].opinions["independent"].cost_usd),
     }
-    assert lines[1]["verdicts"]["coder_self"]["passed"] is True
+    assert list(lines[1]["verdicts"]) == list(reviewers.JUDGES)
 
 
 @aio
@@ -291,18 +297,43 @@ async def test_the_cap_stops_new_changes(
     ctx: runner.Context, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def costly(item: Any, *_: Any, **__: Any) -> ItemResult:
-        return _judged(item.id, None, cost_usd=Decimal(3), task_id=uuid.uuid4())
+        return ItemResult(id=item.id, state="error", cost_usd=Decimal(3))
+
+    monkeypatch.setattr(coding, "run_item", costly)
+    results = await reviewers.run(CHANGES[:3], ctx, _Judge(), None, cap=Decimal(5))
+    assert [r.state for r in results] == ["error", "error", "skipped"]
+
+
+@aio
+async def test_an_outage_leaves_the_judge_out_instead_of_counting_a_refusal(
+    ctx: runner.Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Down(_Judge):
+        async def generate(self, *_: Any, **__: Any) -> Completion:
+            raise ProviderError(
+                provider="anthropic",
+                model="m",
+                error_type="overloaded_error",
+                status_code=529,
+                detail="overloaded",
+            )
+
+    async def scored(item: Any, *_: Any, **__: Any) -> ItemResult:
+        return ItemResult(
+            id=item.id,
+            state="done",
+            gating_green=True,
+            hidden_passed=True,
+            task_id=uuid.uuid4(),
+        )
 
     async def no_answer(*_: Any, **__: Any) -> None:
         return None
 
-    monkeypatch.setattr(coding, "run_item", costly)
+    monkeypatch.setattr(coding, "run_item", scored)
     monkeypatch.setattr(reviewers.experiment, "self_review", no_answer)
-    three = [c for c in CHANGES if c.defect is None][:3]
-    results = await reviewers.run(
-        three, ctx, _Judge(), tmp_path / "v.jsonl", cap=Decimal(5)
-    )
-    assert [r.state for r in results] == ["done", "done", "skipped"]
+    (result,) = await reviewers.run(CHANGES[:1], ctx, _Down(), None, cap=Decimal(5))
+    assert (result.state, dict(result.opinions)) == ("done", {})
 
 
 # --------------------------------------------------------------------------------------
@@ -312,24 +343,37 @@ async def test_the_cap_stops_new_changes(
 _DOC = f"before\n{reviewers.PUBLISHED_BEGIN}\nOLD\n{reviewers.PUBLISHED_END}\nafter\n"
 
 
-def _judged(id: str, defect: str | None, **values: Any) -> ItemResult:
-    fields: dict[str, Any] = {
-        "gating_green": True,
-        "hidden_passed": defect is None,
-        "verdict_passed": defect is None,
-        "self_verdict_passed": defect is None,
-        "cost_usd": Decimal("0.02"),
-        "review_cost_usd": Decimal("0.02"),
-        "self_review_cost_usd": Decimal("0.04"),
-    }
-    return ItemResult(id=id, state="done", **{**fields, **values})
+COSTS = {"independent": "0.02", "independent_with_files": "0.03", "coder_self": "0.04"}
+
+
+def _measured() -> list[reviewers.Judged]:
+    """Every change judged by the three, and nobody wrong."""
+    return [
+        reviewers.Judged(
+            change=c,
+            state="done",
+            opinions={
+                name: reviewers.Opinion(c.defect is None, [], None, Decimal(cost))
+                for name, cost in COSTS.items()
+            },
+        )
+        for c in CHANGES
+    ]
+
+
+def _flip(result: reviewers.Judged, judge: str) -> reviewers.Judged:
+    said = result.opinions[judge]
+    return replace(
+        result,
+        opinions={**result.opinions, judge: replace(said, passed=not said.passed)},
+    )
 
 
 def test_the_table_names_every_mistake(tmp_path: pathlib.Path) -> None:
-    results = [_judged(c.id, c.defect) for c in CHANGES]
+    results = _measured()
     missed = next(i for i, c in enumerate(CHANGES) if c.id == "issue-08/rounded-down")
-    results[missed].self_verdict_passed = True
-    results[0].verdict_passed = False
+    results[missed] = _flip(results[missed], "coder_self")
+    results[0] = _flip(results[0], "independent")
     doc = tmp_path / "metrics.md"
     doc.write_text(_DOC, encoding="utf-8")
 
@@ -340,34 +384,31 @@ def test_the_table_names_every_mistake(tmp_path: pathlib.Path) -> None:
         text.startswith("before\n") and text.endswith("after\n") and "OLD" not in text
     )
     assert "| `independent` | 20/20 | 1/10 | $0.0200 |" in text
+    assert "| `independent_with_files` | 20/20 | 0/10 | $0.0300 |" in text
     assert "| `coder_self` | 19/20 | 0/10 | $0.0400 |" in text
-    assert "| `issue-08/rounded-down` | " in text and "deixou passar" in text
-    assert "| `issue-01/correct` | " in text and "recusou" in text
+    assert "| `issue-08/rounded-down` | `coder_self` deixou passar |" in text
+    assert "| `issue-01/correct` | `independent` recusou |" in text
     assert text.count("`issue-") == 2
     assert "`v.jsonl`" in text
 
 
-@pytest.mark.parametrize(
-    "broken",
-    [
-        {"state": "skipped"},
-        {"state": "error"},
-        # One of the two never answered.
-        {"self_verdict_passed": None},
-    ],
-)
+@pytest.mark.parametrize("missing", ["the change", *COSTS])
 def test_half_a_measurement_is_not_published(
-    tmp_path: pathlib.Path, broken: dict[str, Any]
+    tmp_path: pathlib.Path, missing: str
 ) -> None:
-    results = [_judged(c.id, c.defect) for c in CHANGES]
-    for name, value in broken.items():
-        setattr(results[7], name, value)
+    results = _measured()
+    left = {k: v for k, v in results[7].opinions.items() if k != missing}
+    results[7] = (
+        replace(results[7], state="skipped", opinions={})
+        if missing == "the change"
+        else replace(results[7], opinions=left)
+    )
     doc = tmp_path / "metrics.md"
     doc.write_text(_DOC, encoding="utf-8")
     with pytest.raises(ValueError, match="not the whole"):
         reviewers.publish(doc, results, model="m", log="v.jsonl")
     with pytest.raises(ValueError, match="not the whole"):
-        reviewers.publish(doc, results[:3], model="m", log="v.jsonl")
+        reviewers.publish(doc, _measured()[:3], model="m", log="v.jsonl")
     assert doc.read_text(encoding="utf-8") == _DOC
 
 
