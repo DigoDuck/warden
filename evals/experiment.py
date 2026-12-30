@@ -60,7 +60,7 @@ from warden.tools.sandboxed import build_registry
 from warden.verify.reviewer import VERDICT_TOOL, VerdictPayload, build_prompt
 
 from evals import coding, runner
-from evals.coding_checks import Item, ItemResult, render_comparison
+from evals.coding_checks import Item, ItemResult, render_comparison, replace_block
 
 STRATEGIES: tuple[RoutingStrategy, ...] = get_args(RoutingStrategy)
 EFFORTS: tuple[Effort, ...] = get_args(Effort)
@@ -243,7 +243,7 @@ async def self_review(
     return SelfReview(passed, cost)
 
 
-async def _with_self_reviews(
+async def with_self_reviews(
     ctx: runner.Context, result: ItemResult, provider: Callable[[], ModelProvider]
 ) -> ItemResult:
     asked = {
@@ -367,7 +367,7 @@ async def run(
                     item, ctx, provider, experiment.budget, arm=arm
                 )
                 if experiment.self_review:
-                    result = await _with_self_reviews(ctx, result, provider)
+                    result = await with_self_reviews(ctx, result, provider)
                 spent += result.cost_usd + result.self_review_cost_usd
             await _keep(results, run_ids[name], result)
             scored[name].append(result)
@@ -451,10 +451,7 @@ async def publish(
             PUBLISHED_END,
         ]
     )
-    text = path.read_text(encoding="utf-8")
-    before, rest = text.split(PUBLISHED_BEGIN, 1)
-    _, after = rest.split(PUBLISHED_END, 1)
-    path.write_text(before + block + after, encoding="utf-8")
+    replace_block(path, PUBLISHED_BEGIN, PUBLISHED_END, block)
 
 
 def _label(strategy: str, effort: str) -> str:

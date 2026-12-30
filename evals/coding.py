@@ -554,12 +554,12 @@ def pick_items(dataset: pathlib.Path, only: str | None) -> list[Item]:
 
 
 @contextlib.asynccontextmanager
-async def eval_context() -> AsyncIterator[runner.Context]:
+async def eval_context(test_db: str = TEST_DB) -> AsyncIterator[runner.Context]:
     """The scratch database and everything else a run needs. GitHub must be off already
     (`isolate_coding_github`): this builds what reads those settings."""
     # runner.prepare_database reads runner.TEST_DB; this track must not drop the behavioral
     # evals' database (and cannot edit runner.py), so point it at ours first.
-    runner.TEST_DB = TEST_DB
+    runner.TEST_DB = test_db
     session_factory, test_db_url = await runner.prepare_database()
     with tempfile.TemporaryDirectory(prefix="warden-coding-evals-") as tmp:
         yield runner.Context(
