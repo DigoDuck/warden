@@ -121,8 +121,9 @@ function Reviewers({ reviewers }: { reviewers: ExperimentOut["reviewers"] }) {
     <>
       <h2 className="mt-8 mb-1">Reviewers</h2>
       <p className="mb-2 max-w-[72ch] text-sm text-fg-muted">
-        Both judged the same changes. An escaped defect passed every check and the reviewer, and a hidden test caught
-        it. A false rejection had every check green and passed the hidden test.
+        Both judged the same changes, including the ones an escalation replaced. An escaped defect passed every check
+        and the reviewer, and a hidden test caught it. A false rejection had every check green and passed the hidden
+        test.
       </p>
       <Table aria-label="Reviewers compared">
         <THead>

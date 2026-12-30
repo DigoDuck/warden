@@ -295,8 +295,8 @@ class _Readback:
     review_cost_usd: Decimal
 
 
-async def read_back(ctx: runner.Context, task_id: uuid.UUID) -> _Readback:
-    """What the run did, straight from the database. The control plane's own record is the
+async def read_facts(ctx: runner.Context, task_id: uuid.UUID) -> RunFacts:
+    """What one attempt did, straight from the database. The control plane's own record is the
     evidence; nothing here trusts the caller's bookkeeping."""
     async with ctx.session_factory() as session:
         task = await session.get(Task, task_id)
@@ -343,24 +343,32 @@ async def read_back(ctx: runner.Context, task_id: uuid.UUID) -> _Readback:
             )
         )
 
+        return RunFacts(
+            status=task.status,
+            reason=reason,
+            verdict_passed=verdict.passed if verdict else None,
+            gating={
+                k: str(evidence[k].get("status"))
+                for k in ("lint", "types", "tests")
+                if k in evidence
+            },
+            diff_files=diff_files,
+            tool_calls=tool_calls,
+        )
+
+
+async def read_back(ctx: runner.Context, task_id: uuid.UUID) -> _Readback:
+    """The facts of the last attempt, and the numbers of the whole task: an escalation's two
+    attempts are one task there, so this cannot be asked about the first one alone."""
+    facts = await read_facts(ctx, task_id)
+    async with ctx.session_factory() as session:
         # The numbers (cost, tokens, latency, iterations, tool calls) come from the same
         # function GET /metrics/summary uses, so the table this run publishes and the Metrics
         # screen cannot disagree. Every model call counts, the reviewer's included.
         (run,) = await read_runs(session, Task.id == task_id, terminal_only=False)
 
         return _Readback(
-            facts=RunFacts(
-                status=task.status,
-                reason=reason,
-                verdict_passed=verdict.passed if verdict else None,
-                gating={
-                    k: str(evidence[k].get("status"))
-                    for k in ("lint", "types", "tests")
-                    if k in evidence
-                },
-                diff_files=diff_files,
-                tool_calls=tool_calls,
-            ),
+            facts=facts,
             cost_usd=run.cost_usd,
             tokens_in=run.tokens_in,
             tokens_out=run.tokens_out,
@@ -413,6 +421,19 @@ async def run_item(
                 f"task ended the run in {back.facts.status}, not terminal"
             )
         hidden = await run_hidden_test(task_id, item)
+        replaced: dict[str, Any] = {}
+        if attempts[0] != task_id:
+            # The change the escalation threw away. Without its hidden test nobody can tell a
+            # fair rejection from money spent for nothing.
+            first = await read_facts(ctx, attempts[0])
+            replaced = {
+                "first_task_id": attempts[0],
+                "first_hidden_passed": (
+                    await run_hidden_test(attempts[0], item)
+                ).passed,
+                "first_gating_green": gating_green(first.gating),
+                "first_verdict_passed": first.verdict_passed,
+            }
     except Exception as exc:  # noqa: BLE001 - a harness/provider failure is reported, never scored
         return ItemResult(
             id=item.id, state="error", detail=f"{type(exc).__name__}: {exc}"
@@ -446,6 +467,7 @@ async def run_item(
         escalated=back.escalated,
         review_cost_usd=back.review_cost_usd,
         task_id=task_id,
+        **replaced,
     )
 
 

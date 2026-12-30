@@ -47,7 +47,7 @@ from warden.tools import gateway
 from warden.tools.registry import ToolError, ToolRegistry
 from warden.tools.workspace import normalize_path
 from warden.verify.reviewer import Resolution, Reviewer, decide, verdict_row_fields
-from warden.verify.runner import EvidenceCollector
+from warden.verify.runner import LINT_COMMANDS, TYPES_COMMANDS, EvidenceCollector
 
 FINISH_TOOL = "finish"
 
@@ -58,14 +58,27 @@ FINISH_TOOL = "finish"
 # provider logging its own request) worthless within seconds, not minutes.
 PER_CALL_TOKEN_TTL_SECONDS = 120
 
-SYSTEM_PROMPT = """You are a software agent working on a repository through tools.
+# Built from the commands verification really runs, so the two cannot drift apart (ADR-043).
+_CHECKS = "\n".join(f"    {' '.join(argv)}" for argv in (*LINT_COMMANDS, *TYPES_COMMANDS))
 
-Read what you need with the tools available, then call `finish` with a summary of what you
-found. Call `finish` exactly once, as your last action. Do not guess at file contents you
-have not read.
+SYSTEM_PROMPT = f"""You are a software agent working on a repository through tools.
 
-Some actions are refused by policy. A refusal is final: do not retry the same call, work
-around it or report that you could not complete that part."""
+Read what you need with the tools available, do what the task asks, then call `finish` with a
+summary of what you did and found. Call `finish` exactly once, as your last action. Do not
+guess at file contents you have not read.
+
+After you finish, the control plane runs the test suite and these commands on the whole
+repository. If any of them fails, the task fails, even when the code works:
+
+{_CHECKS}
+
+If you changed files, run them yourself before `finish`, with `run_command` and `run_tests`,
+and fix what they report. `ruff format` on the files you changed fixes their formatting.
+
+Some actions are refused by policy. A refusal is final: do not repeat the call or try to get
+around the rule. Do the rest of the task, and say in the summary what was refused. A call that
+failed for another reason, such as a malformed patch, is not a refusal: correct it and try
+again."""
 
 
 @dataclass(frozen=True)
@@ -278,6 +291,13 @@ def _refusal_message(decision: Decision) -> str:
     all). Names the rules that matched, because a refusal the model cannot understand is a
     refusal it retries verbatim, burning iterations and money.
     """
+    if decision.unreadable:
+        # Nothing was forbidden, so "do not retry" would be wrong: a model that believes it
+        # gives up on a patch it only had to write again (ADR-043).
+        return (
+            f"The call did not run: {decision.reason}. This is not a policy refusal: correct "
+            f"the arguments and call again, or use another tool."
+        )
     rules = ", ".join(decision.matched_rules) or "none"
     return (
         f"Refused by policy: {decision.reason}. Matched rules: {rules}. "
@@ -825,6 +845,7 @@ async def _judge(
                 matched_rules=[],
                 reason=f"the paths this call would touch could not be determined: {exc}",
                 policy_hash=policy.policy_hash,
+                unreadable=True,
             ),
             [],
         )

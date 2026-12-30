@@ -231,6 +231,9 @@ _CREATE_THROUGH_SYMLINK = (
 
 _GARBAGE = "this is not a diff at all\njust some garbage text\n"
 
+# What a model gets wrong most: the hunk header promises more lines than the hunk has.
+_CORRUPT = _MODIFY_A.replace("@@ -1,3 +1,3 @@", "@@ -1,9 +1,9 @@")
+
 _CONTEXT_MISMATCH = (
     "diff --git a/src/a.py b/src/a.py\n"
     "index 0000000..6666666 100644\n"
@@ -586,6 +589,45 @@ async def test_a_malformed_patch_is_refused_at_inspection_with_no_allow_decision
     assert decision.effect == "deny"
     assert decision.matched_rules == []
     assert "could not be determined" in decision.reason
+
+
+@pytest.mark.sandbox
+async def test_a_corrupt_patch_can_be_corrected_because_it_is_not_called_a_refusal(
+    session: AsyncSession, keys: KeyPair, workspace: pathlib.Path, sandbox: Sandbox
+) -> None:
+    """Told "refused by policy, do not retry", a model that only miscounted the lines of a hunk
+    gives the task up and finishes with nothing changed (ADR-043)."""
+    task = await _a_task(session, "change line2")
+    provider = FakeProvider(
+        [
+            _step("apply_patch", diff=_CORRUPT),
+            _step("apply_patch", diff=_MODIFY_A),
+            _step("finish", summary="done"),
+        ]
+    )
+
+    await run_task(
+        session,
+        task,
+        provider,
+        build_registry(sandbox),
+        load_policy(DEFAULT_POLICY),
+        workspace=workspace,
+        keys=keys,
+    )
+
+    first, second = (
+        e.payload
+        for e in await read_events(session, task.id)
+        if e.type == events.TOOL_EXECUTED and e.payload["tool"] == "apply_patch"
+    )
+    # Still never ran and still recorded as a deny. Only what the model reads is different.
+    assert (first["effect"], first["is_error"]) == ("deny", True)
+    assert "corrupt patch" in first["output"]
+    assert "not a policy refusal" in first["output"]
+    assert "Do not retry" not in first["output"]
+    assert (second["effect"], second["is_error"]) == ("allow", False)
+    assert "line2-changed" in await read_file(sandbox, ReadFileArgs(path="src/a.py"))
 
 
 @pytest.mark.sandbox
