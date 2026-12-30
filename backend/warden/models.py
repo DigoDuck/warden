@@ -91,6 +91,8 @@ class User(Base):
 
 # `providers/router.py` says what each one does. NULL is a task that asked for none.
 ROUTING_STRATEGIES = ("frontier_always", "capability_based", "cheap_first_escalate")
+# How much a model is asked to think, from less to more.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 class Task(Base):
@@ -450,7 +452,7 @@ class EvalRun(Base):
             name="ck_eval_runs_strategy",
         ),
         CheckConstraint(
-            "effort IN ('low', 'medium', 'high', 'xhigh', 'max')", name="ck_eval_runs_effort"
+            "effort IN (" + ", ".join(f"'{e}'" for e in EFFORTS) + ")", name="ck_eval_runs_effort"
         ),
     )
 

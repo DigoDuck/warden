@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
   ClipboardCheck,
+  FlaskConical,
   ListChecks,
   Menu,
   Plus,
@@ -45,6 +46,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { to: "/policies", label: "Policies", icon: Shield, scope: "policies:read" },
       { to: "/audit", label: "Audit", icon: ScrollText, scope: "audit:read" },
       { to: "/metrics", label: "Metrics", icon: BarChart3 },
+      { to: "/evals", label: "Evals", icon: FlaskConical },
       { to: "/users", label: "Users", icon: Users, scope: "users:manage" },
     ],
   },

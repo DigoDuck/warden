@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { ApiError, apiFetch } from "../api/client";
 import type { HTTPValidationError, TaskCreate, TaskOut } from "../api/types";
 import { Button, FormField, PageHeader } from "../components/ui";
+import { STRATEGIES, STRATEGY_NAMES, type Strategy } from "../lib/strategies";
 
 function submitTask(body: TaskCreate): Promise<TaskOut> {
   return apiFetch<TaskOut>("/tasks", {
@@ -43,7 +44,10 @@ const LIMITS = [
 type LimitKey = (typeof LIMITS)[number]["key"];
 type Errors = Record<string, string>;
 
-const FIELDS = ["spec", "target_repo", ...LIMITS.map((limit) => limit.key)];
+// The API's own bound on `experiment_id`.
+const LABEL_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+
+const FIELDS = ["spec", "target_repo", "routing_strategy", "experiment_id", ...LIMITS.map((limit) => limit.key)];
 
 /** The 422 list this API answers with (warden.api.app's handler), split by the field it names.
  * A message about anything that has no field here is kept apart so it is still shown. */
@@ -72,6 +76,8 @@ export function SubmitTask() {
     max_iterations: "",
     max_seconds: "",
   });
+  const [strategy, setStrategy] = useState<Strategy | "">("");
+  const [label, setLabel] = useState("");
   const [clientErrors, setClientErrors] = useState<Errors>({});
 
   const { mutate, reset, isPending, error } = useMutation({
@@ -94,6 +100,10 @@ export function SubmitTask() {
       else errors[key] = rule;
     }
 
+    const trimmedLabel = label.trim();
+    if (trimmedLabel && !LABEL_PATTERN.test(trimmedLabel))
+      errors.experiment_id = "Use up to 64 letters, digits, dots, hyphens or underscores, with no spaces.";
+
     setClientErrors(errors);
     if (Object.keys(errors).length > 0) {
       reset(); // a previous answer from the server no longer describes what is on screen
@@ -103,6 +113,8 @@ export function SubmitTask() {
       spec: trimmedSpec,
       target_repo: targetRepo.trim() || undefined,
       budget: Object.keys(budget).length > 0 ? budget : undefined,
+      routing_strategy: strategy || undefined,
+      experiment_id: trimmedLabel || undefined,
     });
   }
 
@@ -132,6 +144,30 @@ export function SubmitTask() {
           {(control) => (
             <input {...control} type="text" value={targetRepo} onChange={(e) => setTargetRepo(e.target.value)} />
           )}
+        </FormField>
+
+        <FormField
+          label="Model strategy"
+          hint={strategy ? STRATEGIES[strategy].hint : "The worker's configured model does the task."}
+          error={errors.routing_strategy}
+        >
+          {(control) => (
+            <select {...control} value={strategy} onChange={(e) => setStrategy(e.target.value as Strategy | "")}>
+              <option value="">Default</option>
+              {STRATEGY_NAMES.map((name) => (
+                <option key={name} value={name}>
+                  {STRATEGIES[name].label}
+                </option>
+              ))}
+            </select>
+          )}
+        </FormField>
+        <FormField
+          label="Experiment label"
+          hint="Optional. Shown on the task, to recognise the ones made for the same comparison."
+          error={errors.experiment_id}
+        >
+          {(control) => <input {...control} type="text" value={label} onChange={(e) => setLabel(e.target.value)} />}
         </FormField>
 
         <fieldset className="flex flex-col gap-2">

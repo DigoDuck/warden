@@ -10,6 +10,7 @@ from typing import Any, cast
 import pytest
 import yaml
 from warden.config import Settings, get_settings
+from warden.metrics.comparison import is_escaped_defect
 from warden.sandbox.docker import Sandbox
 from warden.tools.sandboxed import build_registry
 
@@ -249,7 +250,7 @@ def test_is_success(status: str, hidden: bool, expected: bool) -> None:
 def test_is_escaped_defect(
     verdict: bool | None, green: bool, hidden: bool, expected: bool
 ) -> None:
-    assert cc.is_escaped_defect(verdict, green, hidden) is expected
+    assert is_escaped_defect(verdict, green, hidden) is expected
 
 
 # --------------------------------------------------------------------------------------

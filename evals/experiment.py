@@ -279,25 +279,40 @@ async def run(
 ) -> dict[str, list[ItemResult]]:
     """`ctx` is where the tasks run, `results` where the measurements are kept."""
     sha = coding.git_sha()
+    models = {
+        "dataset": experiment.dataset,
+        "provider": experiment.provider,
+        "strong_model": experiment.tiers.strong,
+        "cheap_model": experiment.tiers.cheap,
+    }
     async with results() as session:
         # First of all, so a database that cannot take the results fails before a cent is spent.
         runs = {
             arm: EvalRun(
                 id=uuid.uuid4(),
                 experiment_id=experiment.name,
-                dataset=experiment.dataset,
                 strategy=strategy,
-                provider=experiment.provider,
-                strong_model=experiment.tiers.strong,
-                cheap_model=experiment.tiers.cheap,
                 effort=effort,
                 git_sha=sha,
+                **models,
             )
             for arm, (strategy, effort) in experiment.arms.items()
         }
         run_ids = {arm: r.id for arm, r in runs.items()}
-        session.add_all(runs.values())
         try:
+            # Runs under one name are read as repeats of one thing, so they have to be that. A
+            # rehearsal and a measurement sharing a name would be averaged together.
+            earlier = await session.scalar(
+                select(EvalRun).where(EvalRun.experiment_id == experiment.name).limit(1)
+            )
+            if earlier is not None and any(
+                getattr(earlier, field) != value for field, value in models.items()
+            ):
+                raise SystemExit(
+                    f"the name {experiment.name!r} is already used by an experiment with another "
+                    "provider, dataset or pair of models; choose another one"
+                )
+            session.add_all(runs.values())
             await session.commit()
         except ProgrammingError as exc:
             raise SystemExit(

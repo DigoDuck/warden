@@ -36,6 +36,11 @@ export function formatNumber(value: number | null | undefined, maximumFractionDi
   return value.toLocaleString("en-US", { maximumFractionDigits });
 }
 
+/** A fraction, as the API sends every rate. */
+export function formatPercent(value: number | null | undefined): string {
+  return value === null || value === undefined ? NO_DATA : `${formatNumber(value * 100, 1)}%`;
+}
+
 export function formatSeconds(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return NO_DATA;
   if (seconds < 1) return `${Math.round(seconds * 1000)}ms`;

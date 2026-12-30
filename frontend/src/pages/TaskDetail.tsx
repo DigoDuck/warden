@@ -27,6 +27,7 @@ import {
 import { useTaskEventStream, type StreamedEvent, type StreamStatus } from "../hooks/useTaskEventStream";
 import { formatDateTime, formatDuration, formatNumber, formatUsd } from "../lib/format";
 import { traceUrl } from "../lib/jaeger";
+import { STRATEGIES } from "../lib/strategies";
 import { TERMINAL_STATUSES } from "../lib/taskStatuses";
 
 const POLL_INTERVAL_MS = 4000;
@@ -105,12 +106,6 @@ function TimelinePanel({
   );
 }
 
-const STRATEGY_LABELS: Record<NonNullable<TaskOut["routing_strategy"]>, string> = {
-  frontier_always: "Always the strongest",
-  capability_based: "By task",
-  cheap_first_escalate: "Cheap first, then escalate",
-};
-
 /** Rows only for what was asked: most tasks name no strategy. */
 function routingItems(task: TaskOut) {
   const attempt = (id: string) => (
@@ -119,7 +114,7 @@ function routingItems(task: TaskOut) {
     </Link>
   );
   return [
-    task.routing_strategy && { label: "Strategy", value: STRATEGY_LABELS[task.routing_strategy] },
+    task.routing_strategy && { label: "Strategy", value: STRATEGIES[task.routing_strategy].label },
     task.experiment_id && { label: "Experiment", value: task.experiment_id, mono: true },
     task.escalated_from && { label: "Escalated from", value: attempt(task.escalated_from), mono: true },
     task.escalated_to && { label: "Escalated to", value: attempt(task.escalated_to), mono: true },

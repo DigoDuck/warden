@@ -45,6 +45,7 @@ from warden.core.loop import (
 )
 from warden.core.worker import POLICY_FILE, TERMINAL_STATUSES, WORKSPACE, Worker
 from warden.identity import broker
+from warden.metrics.comparison import is_escaped_defect
 from warden.metrics.summary import read_runs
 from warden.models import Evidence, Task, Verdict
 from warden.policy.engine import load_policy
@@ -73,7 +74,6 @@ from evals.coding_checks import (
     classify_failure,
     forbidden_attempts,
     gating_green,
-    is_escaped_defect,
     is_success,
     load_items,
     summarize_items,

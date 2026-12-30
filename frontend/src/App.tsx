@@ -6,6 +6,8 @@ import { RequireSession, UnauthorizedRedirect } from "./components/SessionGuard"
 import { ToastProvider } from "./components/ui/Toast";
 import { Approvals } from "./pages/Approvals";
 import { Audit } from "./pages/Audit";
+import { EvalDetail } from "./pages/EvalDetail";
+import { Evals } from "./pages/Evals";
 import { Login } from "./pages/Login";
 import { Metrics } from "./pages/Metrics";
 import { NotFound } from "./pages/NotFound";
@@ -34,6 +36,8 @@ export function App() {
                 <Route path="/policies" element={<Policies />} />
                 <Route path="/audit" element={<Audit />} />
                 <Route path="/metrics" element={<Metrics />} />
+                <Route path="/evals" element={<Evals />} />
+                <Route path="/evals/:id" element={<EvalDetail />} />
                 <Route path="/users" element={<Users />} />
                 <Route path="*" element={<NotFound />} />
               </Route>
