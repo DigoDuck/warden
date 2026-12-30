@@ -519,9 +519,13 @@ def _done(item: str, **values: Any) -> ItemResult:
     return ItemResult(id=item, state="done", **{**fields, **values})
 
 
+def _table(by_arm: dict[str, list[ItemResult]]) -> str:
+    return render_comparison(experiment.compared(by_arm))
+
+
 def test_only_items_every_strategy_finished_are_compared() -> None:
     lost = {"success": False, "status": "FAILED"}
-    table = render_comparison(
+    table = _table(
         {
             "frontier_always": [_done("a"), _done("b"), _done("c", **lost)],
             "cheap_first_escalate": [
@@ -542,7 +546,7 @@ def test_only_items_every_strategy_finished_are_compared() -> None:
 
 def test_the_two_reviewers_are_scored_on_the_same_changes() -> None:
     wrong = {"hidden_passed": False, "success": False}
-    table = render_comparison(
+    table = _table(
         {
             "frontier_always": [
                 # Wrong code: the independent reviewer saw it, the coder did not.
@@ -563,6 +567,107 @@ def test_the_two_reviewers_are_scored_on_the_same_changes() -> None:
     )
     assert "| `independent` | 3 | 0 | 1 |" in table
     assert "| `coder_self` | 3 | 1 | 0 |" in table
+
+
+# --------------------------------------------------------------------------------------
+# Publishing what was kept
+# --------------------------------------------------------------------------------------
+
+_DOC = f"""# Metrics
+
+before
+
+{experiment.PUBLISHED_BEGIN}
+OLD
+{experiment.PUBLISHED_END}
+
+after
+"""
+
+
+async def _round(
+    ctx: runner.Context,
+    name: str,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    success: bool = True,
+    items: tuple[str, ...] = ("issue-01", "issue-02"),
+    **spec: Any,
+) -> None:
+    async def scored(item: Item, *_: Any, **__: Any) -> ItemResult:
+        return (
+            _done(item.id)
+            if success
+            else _done(item.id, success=False, status="FAILED")
+        )
+
+    monkeypatch.setattr(coding, "run_item", scored)
+    await experiment.run(
+        _spec(name, **{"provider": "anthropic", **spec}),
+        _items(*items),
+        ctx,
+        ctx.session_factory,
+        lambda item: lambda: FakeProvider([]),
+    )
+
+
+@aio
+async def test_the_rounds_of_an_experiment_are_published_as_one_table(
+    ctx: runner.Context, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    doc = tmp_path / "metrics.md"
+    doc.write_text(_DOC, encoding="utf-8")
+    name = f"twice-{uuid.uuid4().hex[:8]}"
+    await _round(ctx, name, monkeypatch)
+    await _round(ctx, name, monkeypatch, success=False)
+
+    await experiment.publish(
+        ctx.session_factory, name, _items("issue-01", "issue-02"), doc
+    )
+
+    text = doc.read_text(encoding="utf-8")
+    assert "OLD" not in text and "before" in text and "after" in text
+    assert "| `frontier_always` | 2/4 | $0.2000 | $0.4000 |" in text
+    assert "| `frontier_always:medium` | 2/4 |" in text
+    assert name in text and "2 rodadas" in text and "fake-model" in text
+    assert "4 resultados por braço" in text and "ruído" in text
+
+
+@aio
+async def test_what_is_not_a_whole_measurement_is_not_published(
+    ctx: runner.Context, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    doc = tmp_path / "metrics.md"
+    doc.write_text(_DOC, encoding="utf-8")
+    dataset = _items("issue-01", "issue-02")
+    tag = uuid.uuid4().hex[:8]
+
+    await _round(ctx, f"fake-{tag}", monkeypatch, provider="fake")
+    await _round(ctx, f"part-{tag}", monkeypatch, items=("issue-01",))
+    await _round(ctx, f"died-{tag}", monkeypatch)
+    async with ctx.session_factory() as s:
+        run = await s.scalar(
+            select(EvalRun).where(EvalRun.experiment_id == f"died-{tag}").limit(1)
+        )
+        assert run is not None
+        run.finished_at = None
+        await s.commit()
+
+    for name, why in (
+        (f"fake-{tag}", "rehearsal"),
+        (f"part-{tag}", "issue-02"),
+        (f"died-{tag}", "did not finish"),
+        (f"none-{tag}", "no experiment"),
+    ):
+        with pytest.raises(SystemExit, match=why):
+            await experiment.publish(ctx.session_factory, name, dataset, doc)
+    assert doc.read_text(encoding="utf-8") == _DOC
+
+
+def test_the_document_has_the_place_the_tables_go_to() -> None:
+    text = coding.DEFAULT_METRICS.read_text(encoding="utf-8")
+    assert text.count(experiment.PUBLISHED_BEGIN) == 1
+    assert text.count(experiment.PUBLISHED_END) == 1
 
 
 # --------------------------------------------------------------------------------------
