@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +23,9 @@ function summary(overrides: Partial<Record<string, unknown>> = {}) {
     tool_failure_rate: 0.125,
     interventions_per_task: 0.25,
     deny_rate: null,
+    escalation_rate: 0.25,
+    review_cost_total: "0.300000",
+    by_strategy: [],
     ...overrides,
   };
 }
@@ -31,11 +34,11 @@ function ok(body: unknown) {
   return new Response(JSON.stringify(body), { status: 200 });
 }
 
-function renderMetrics() {
+function renderMetrics(path = "/metrics") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <Metrics />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -131,5 +134,57 @@ describe("Metrics", () => {
       const last = String(vi.mocked(fetch).mock.calls.at(-1)?.[0]);
       expect(last).toMatch(/\/metrics\/summary$/);
     });
+  });
+
+  it("filters by strategy, and keeps the filters in the address", async () => {
+    vi.mocked(fetch).mockResolvedValue(ok(summary()));
+    renderMetrics("/metrics?period=all&strategy=capability_based");
+    await screen.findByText("75%");
+    const asked = () => String(vi.mocked(fetch).mock.calls.at(-1)?.[0]);
+    expect(asked()).toMatch(/\/metrics\/summary\?strategy=capability_based$/);
+    expect(screen.getByLabelText("Period")).toHaveValue("all");
+
+    await userEvent.selectOptions(screen.getByLabelText("Strategy"), "Cheap first, then escalate");
+    await waitFor(() => expect(asked()).toMatch(/strategy=cheap_first_escalate$/));
+
+    await userEvent.selectOptions(screen.getByLabelText("Strategy"), "All");
+    await waitFor(() => expect(asked()).toMatch(/\/metrics\/summary$/));
+  });
+
+  it("ignores a period and a strategy nobody offers", async () => {
+    vi.mocked(fetch).mockResolvedValue(ok(summary()));
+    renderMetrics("/metrics?period=century&strategy=cheapest_ever");
+    await screen.findByText("75%");
+    expect(screen.getByLabelText("Period")).toHaveValue("30d");
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).not.toContain("strategy");
+  });
+
+  it("compares the strategies when there is more than one", async () => {
+    const group = (strategy: string | null, overrides = {}) => summary({ strategy, by_strategy: undefined, ...overrides });
+    vi.mocked(fetch).mockResolvedValue(
+      ok(
+        summary({
+          by_strategy: [
+            group(null, { escalation_rate: 0 }),
+            group("cheap_first_escalate", { cost_per_success: "0.200000", escalation_rate: 0.5 }),
+          ],
+        }),
+      ),
+    );
+    renderMetrics();
+    const table = await screen.findByRole("table", { name: "Finished tasks by strategy" });
+    expect(within(table).getByRole("row", { name: /No strategy/ })).toBeInTheDocument();
+    const cheap = within(table).getByRole("row", { name: /Cheap first/ });
+    expect(cheap).toHaveTextContent("$0.20");
+    expect(cheap).toHaveTextContent("50%");
+    // 0.30 of 1.20: what the independent reviewer took.
+    expect(cheap).toHaveTextContent("25%");
+  });
+
+  it("leaves the comparison out when there is nothing to compare", async () => {
+    vi.mocked(fetch).mockResolvedValue(ok(summary({ by_strategy: [summary({ strategy: null })] })));
+    renderMetrics();
+    await screen.findByText("Finished tasks");
+    expect(screen.queryByRole("table", { name: "Finished tasks by strategy" })).not.toBeInTheDocument();
   });
 });
