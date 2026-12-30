@@ -32,6 +32,7 @@ def upgrade() -> None:
         sa.Column("provider", sa.String(32), nullable=False),
         sa.Column("strong_model", sa.String(128), nullable=False),
         sa.Column("cheap_model", sa.String(128), nullable=True),
+        sa.Column("effort", sa.String(16), nullable=False),
         sa.Column("git_sha", sa.String(40), nullable=False),
         sa.Column(
             "started_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
@@ -40,6 +41,9 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "strategy IN ('frontier_always', 'capability_based', 'cheap_first_escalate')",
             name="ck_eval_runs_strategy",
+        ),
+        sa.CheckConstraint(
+            "effort IN ('low', 'medium', 'high', 'xhigh', 'max')", name="ck_eval_runs_effort"
         ),
     )
     op.create_index("ix_eval_runs_experiment_id", "eval_runs", ["experiment_id"])

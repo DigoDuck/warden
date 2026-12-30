@@ -1,4 +1,4 @@
-# ADR-042: experimentos por estratégia, e o coder como segundo juiz
+# ADR-042: experimentos por braço, e o coder como segundo juiz
 
 **Status:** aceita · **Data:** 2026-12-29 · **PR:** `feat/eval-experiments`
 
@@ -17,9 +17,16 @@ resultado é o da última; o período é o dia em que a última terminou. Uma pr
 segunda ainda roda não conta em lugar nenhum. Isso corrige a tela Metrics, que contava uma tarefa
 salva como uma falha e um sucesso.
 
-**O experimento roda item por item, e dentro de cada item, estratégia por estratégia.** Quando o teto
-de gasto corta a rodada no meio, todas as estratégias têm os mesmos itens. A tabela só compara itens
-que todas terminaram, pelo mesmo motivo.
+**São quatro braços: as três estratégias e o modelo forte com menos esforço**
+(`frontier_always:medium`). O quarto é o rival que o router precisa vencer: se pedir menos raciocínio
+ao mesmo modelo der o mesmo resultado pelo mesmo preço, o router não se paga. Decisão do dono do
+projeto em 2026-12-30. O esforço menor vale para o coder e o planner; o reviewer continua em `high`
+nos quatro, porque um juiz mais raso deixaria passar mais e faria o braço parecer melhor. É só do
+experimento: o produto não ganhou estratégia nem configuração nova.
+
+**O experimento roda item por item, e dentro de cada item, braço por braço.** Quando o teto de gasto
+corta a rodada no meio, todos os braços têm os mesmos itens. A tabela só compara itens que todos
+terminaram, pelo mesmo motivo.
 
 **Os resultados ficam no banco da aplicação** (`eval_runs`, `eval_results`), um commit por item. As
 tarefas continuam no banco descartável dos evals: no banco da aplicação, um worker de verdade poderia
@@ -51,7 +58,7 @@ tarefas em cerca de duas horas com uma aba aberta. O span leva método, status e
 - O custo da autoavaliação fica fora do custo da tarefa: o experimento pediu, a tarefa não.
 - `make evals-coding` e a tabela publicada não mudam. `make evals-experiment` imprime as tabelas em
   Markdown; publicá-las é a 2.6.
-- O teto total é conferido entre itens. Um item em andamento termina nas três estratégias, então o
+- O teto total é conferido entre itens. Um item em andamento termina nos quatro braços, então o
   gasto pode passar do teto em até uma rodada desse item.
 - Rodadas com o `FakeProvider` também são gravadas, com `provider = 'fake'`. Quem mostrar números
   precisa separá-las das medidas.
@@ -66,9 +73,14 @@ tarefas em cerca de duas horas com uma aba aberta. O span leva método, status e
 - Só o provider `anthropic` foi preparado para medir, porque a pergunta ao coder precisa fechar a
   chamada `finish` no formato dele.
 
+- `medium` é um degrau abaixo do padrão do projeto. `--arms frontier_always:low` mede o degrau
+  seguinte, mas os braços extras multiplicam o gasto.
+
 ## Alternativas descartadas
 
+- **O esforço menor como uma quarta estratégia de roteamento.** Viraria opção do produto antes de
+  existir prova de que serve para alguma coisa.
 - **`coder_self` dentro do loop, como sombra do reviewer.** Colocaria código de experimento, e uma
   chamada paga a mais, no caminho de toda tarefa.
-- **Uma rodada completa por estratégia, em sequência.** Um corte pelo teto deixaria a última
-  estratégia sem itens, e a comparação seria sobre conjuntos diferentes.
+- **Uma rodada completa por braço, em sequência.** Um corte pelo teto deixaria o último braço sem
+  itens, e a comparação seria sobre conjuntos diferentes.

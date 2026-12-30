@@ -439,7 +439,7 @@ class Verdict(Base):
 
 
 class EvalRun(Base):
-    """One strategy over one dataset (ADR-042). Runs that share an `experiment_id` were made to be
+    """One arm of an experiment, a strategy at an effort, over one dataset (ADR-042). Runs that share an `experiment_id` were made to be
     compared. No summary is stored: it is computed from the results, so the two cannot disagree."""
 
     __tablename__ = "eval_runs"
@@ -447,6 +447,9 @@ class EvalRun(Base):
         CheckConstraint(
             "strategy IN (" + ", ".join(f"'{s}'" for s in ROUTING_STRATEGIES) + ")",
             name="ck_eval_runs_strategy",
+        ),
+        CheckConstraint(
+            "effort IN ('low', 'medium', 'high', 'xhigh', 'max')", name="ck_eval_runs_effort"
         ),
     )
 
@@ -458,6 +461,8 @@ class EvalRun(Base):
     provider: Mapped[str] = mapped_column(String(32))
     strong_model: Mapped[str] = mapped_column(String(128))
     cheap_model: Mapped[str | None] = mapped_column(String(128), default=None)
+    # The coder's and the planner's. The reviewer always runs at the default one.
+    effort: Mapped[str] = mapped_column(String(16))
     git_sha: Mapped[str] = mapped_column(String(40))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # NULL: it died half way, so its results are not the whole dataset.

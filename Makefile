@@ -124,10 +124,11 @@ evals-coding: sandbox-image
 	$(UV_ROOT) pytest evals/tests/test_coding_checks.py -q
 	$(UV_ROOT) python -m evals.coding --provider $(PROVIDER) $(CODING_METRICS)
 
-# The same tasks once per routing strategy, side by side (ADR-042). Spends money unless
-# PROVIDER=fake. Keeps the results in DATABASE_URL (migrate it first) and prints the tables.
+# The same tasks once per arm, side by side (ADR-042): the three routing strategies, and the
+# strong model at a lower effort. Spends money unless PROVIDER=fake. Keeps the results in
+# DATABASE_URL (migrate it first) and prints the tables.
 #   make evals-experiment NAME=routing-1
-#   make evals-experiment NAME=reviewers-1 ARGS="--strategies frontier_always --self-review"
+#   make evals-experiment NAME=reviewers-1 ARGS="--arms frontier_always --self-review"
 evals-experiment: sandbox-image
 	$(UV_ROOT) python -m evals.experiment "$(NAME)" --provider $(PROVIDER) $(ARGS)
 

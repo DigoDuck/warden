@@ -473,30 +473,30 @@ def _percent(part: Decimal | int, whole: Decimal | int) -> str:
     return f"{part / whole:.0%}" if whole else "-"
 
 
-def render_comparison(by_strategy: Mapping[str, Sequence[ItemResult]]) -> str:
+def render_comparison(by_arm: Mapping[str, Sequence[ItemResult]]) -> str:
     """The experiment's tables, in the language of docs/metrics.md where they are published.
 
-    Only items that every strategy finished: with different items on each side, a difference
+    Only items that every arm finished: with different items on each side, a difference
     could come from the items."""
-    finished = [{r.id for r in rs if r.state == "done"} for rs in by_strategy.values()]
+    finished = [{r.id for r in rs if r.state == "done"} for rs in by_arm.values()]
     common = set.intersection(*finished) if finished else set()
-    left_out = sorted({r.id for rs in by_strategy.values() for r in rs} - common)
+    left_out = sorted({r.id for rs in by_arm.values() for r in rs} - common)
     lines = [
-        f"Comparação sobre {len(common)} itens que todas as estratégias terminaram."
+        f"Comparação sobre {len(common)} itens que todos os braços terminaram."
         + (f" Fora: {', '.join(f'`{i}`' for i in left_out)}." if left_out else ""),
         "",
         (
-            "| Estratégia | Sucesso | Custo por tarefa | Custo por sucesso | Latência p50 "
+            "| Braço | Sucesso | Custo por tarefa | Custo por sucesso | Latência p50 "
             "| Escalada | Revisão no custo |"
         ),
         "|---|---|---|---|---|---|---|",
     ]
-    for strategy, results in by_strategy.items():
+    for arm, results in by_arm.items():
         compared = [r for r in results if r.id in common]
         s = summarize_items(compared)
         review = sum((r.review_cost_usd for r in compared), Decimal(0))
         lines.append(
-            f"| `{strategy}` | {s.successes}/{s.executed} | {_usd(s.cost_per_task)} "
+            f"| `{arm}` | {s.successes}/{s.executed} | {_usd(s.cost_per_task)} "
             f"| {_usd(s.cost_per_success)} | {_seconds(s.latency_p50)} "
             f"| {_percent(sum(r.escalated for r in compared), s.executed)} "
             f"| {_percent(review, s.cost_total)} |"
@@ -504,7 +504,7 @@ def render_comparison(by_strategy: Mapping[str, Sequence[ItemResult]]) -> str:
 
     judged = [
         r
-        for rs in by_strategy.values()
+        for rs in by_arm.values()
         for r in rs
         if r.state == "done"
         and r.verdict_passed is not None

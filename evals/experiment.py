@@ -1,9 +1,10 @@
-"""Runs the `coding_v1` items once per routing strategy and keeps the results (ADR-042).
+"""Runs the `coding_v1` items once per arm and keeps the results (ADR-042). An arm is a routing
+strategy and, after a colon, the effort its coder works at: `frontier_always:medium`.
 
 Everything about ONE item is `evals/coding.py`'s: the real worker, the sandbox, the hidden test,
 the scoring. What this adds is the comparison:
 
-  - every strategy gets an item before the next item starts, so a run cut short by the spend cap
+  - every arm gets an item before the next item starts, so a run cut short by the spend cap
     still compares the same items;
   - each result is committed to the application's database (`eval_runs`, `eval_results`) as soon as
     it exists. The tasks themselves stay in the scratch database, which the next run drops;
@@ -21,7 +22,7 @@ import re
 import sys
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import cast, get_args
@@ -37,12 +38,16 @@ from warden.core.replay import rebuild
 from warden.db import make_engine, make_session_factory
 from warden.identity import broker
 from warden.models import EvalResult, EvalRun, Evidence, Task
+from warden.providers.anthropic import DEFAULT_EFFORT, AnthropicProvider, Effort
 from warden.providers.base import (
     AssistantMessage,
+    Completion,
+    Message,
     ModelProvider,
     ProviderError,
     ToolResult,
     ToolResultsMessage,
+    ToolSchema,
     UserMessage,
 )
 from warden.providers.factory import ProviderConfigError, model_tiers
@@ -50,13 +55,16 @@ from warden.providers.router import ModelTiers, RoutingStrategy
 from warden.sandbox.docker import Sandbox
 from warden.telemetry import configure_logging
 from warden.tools.sandboxed import build_registry
-from warden.verify.reviewer import VerdictPayload, build_prompt
+from warden.verify.reviewer import VERDICT_TOOL, VerdictPayload, build_prompt
 
 from evals import coding, runner
 from evals.coding_checks import Item, ItemResult, render_comparison
 
 STRATEGIES: tuple[RoutingStrategy, ...] = get_args(RoutingStrategy)
-# Each item runs once per strategy, so the total of evals/coding.py would stop half way.
+EFFORTS: tuple[Effort, ...] = get_args(Effort)
+# The last one is the rival the router has to beat: the strong model, asked to think less.
+DEFAULT_ARMS = ",".join((*STRATEGIES, "frontier_always:medium"))
+# Each item runs once per arm, so the total of evals/coding.py would stop half way.
 DEFAULT_MAX_USD_TOTAL = Decimal("10.00")
 
 SELF_REVIEW_PROMPT = """Your work is done and no tool will run any more. Now review your own \
@@ -73,12 +81,54 @@ Set passed to true only if the specification is met. List concrete problems in f
 class Experiment:
     name: str
     dataset: str
-    strategies: tuple[RoutingStrategy, ...]
+    arms: Mapping[str, tuple[RoutingStrategy, Effort]]
     provider: str
     tiers: ModelTiers
     budget: Budget
     total_cap: Decimal
     self_review: bool
+
+
+# --------------------------------------------------------------------------------------
+# The strong model at a lower effort
+# --------------------------------------------------------------------------------------
+
+
+class _CoderAtEffort:
+    """A provider that lowers the effort of everybody but the reviewer. The worker gives all of
+    them one provider, and only the reviewer is offered `submit_verdict`."""
+
+    def __init__(self, reviewer: AnthropicProvider, effort: Effort) -> None:
+        self.name = reviewer.name
+        self._reviewer = reviewer
+        self._coder = reviewer.at_effort(effort)
+
+    async def generate(
+        self,
+        messages: Sequence[Message],
+        *,
+        tools: Sequence[ToolSchema] | None = None,
+        system: str | None = None,
+        model: str | None = None,
+        max_tokens: int = 16000,
+    ) -> Completion:
+        judging = any(tool.name == VERDICT_TOOL for tool in tools or ())
+        return await (self._reviewer if judging else self._coder).generate(
+            messages, tools=tools, system=system, model=model, max_tokens=max_tokens
+        )
+
+
+def at_effort(
+    factory: Callable[[], ModelProvider], effort: Effort
+) -> Callable[[], ModelProvider]:
+    def build() -> ModelProvider:
+        provider = factory()
+        # A scripted model has no effort to lower: a rehearsal runs the arm like any other.
+        if isinstance(provider, AnthropicProvider):
+            return _CoderAtEffort(provider, effort)
+        return provider
+
+    return build
 
 
 # --------------------------------------------------------------------------------------
@@ -232,7 +282,7 @@ async def run(
     async with results() as session:
         # First of all, so a database that cannot take the results fails before a cent is spent.
         runs = {
-            strategy: EvalRun(
+            arm: EvalRun(
                 id=uuid.uuid4(),
                 experiment_id=experiment.name,
                 dataset=experiment.dataset,
@@ -240,11 +290,12 @@ async def run(
                 provider=experiment.provider,
                 strong_model=experiment.tiers.strong,
                 cheap_model=experiment.tiers.cheap,
+                effort=effort,
                 git_sha=sha,
             )
-            for strategy in experiment.strategies
+            for arm, (strategy, effort) in experiment.arms.items()
         }
-        run_ids = {strategy: r.id for strategy, r in runs.items()}
+        run_ids = {arm: r.id for arm, r in runs.items()}
         session.add_all(runs.values())
         try:
             await session.commit()
@@ -253,10 +304,10 @@ async def run(
                 "DATABASE_URL has no tables for the results: run `make migrate` first"
             ) from exc
 
-    scored: dict[str, list[ItemResult]] = {s: [] for s in experiment.strategies}
+    scored: dict[str, list[ItemResult]] = {arm: [] for arm in experiment.arms}
     spent = Decimal(0)
     for item in items:
-        # Asked once per item and not once per strategy: an item that only some strategies ran
+        # Asked once per item and not once per arm: an item that only some arms ran
         # would be paid for and then left out of the comparison.
         factory = factory_for(item)
         skip = (
@@ -266,17 +317,18 @@ async def run(
             if spent >= experiment.total_cap
             else None
         )
-        for strategy in experiment.strategies:
+        for name, (strategy, effort) in experiment.arms.items():
             if factory is None or skip is not None:
                 result = ItemResult(id=item.id, state="skipped", detail=skip or "")
             else:
                 arm = coding.Arm(strategy, experiment.name, experiment.tiers)
+                provider = at_effort(factory, effort)
                 result = await coding.run_item(
-                    item, ctx, factory, experiment.budget, arm=arm
+                    item, ctx, provider, experiment.budget, arm=arm
                 )
                 if experiment.self_review and result.task_id is not None:
                     review = await self_review(
-                        ctx.session_factory, result.task_id, factory()
+                        ctx.session_factory, result.task_id, provider()
                     )
                     if review is not None:
                         result = replace(
@@ -285,9 +337,9 @@ async def run(
                             self_review_cost_usd=review.cost_usd,
                         )
                 spent += result.cost_usd + result.self_review_cost_usd
-            await _keep(results, run_ids[strategy], result)
-            scored[strategy].append(result)
-            print(f"{strategy:<21}", end="")
+            await _keep(results, run_ids[name], result)
+            scored[name].append(result)
+            print(f"{name:<23}", end="")
             coding.print_result(result)
 
     async with results() as session:
@@ -305,13 +357,21 @@ async def run(
 # --------------------------------------------------------------------------------------
 
 
-def _strategies(value: str) -> tuple[RoutingStrategy, ...]:
-    asked = value.split(",")
-    if unknown := [s for s in asked if s not in STRATEGIES]:
-        raise SystemExit(f"unknown strategy {unknown}; known: {', '.join(STRATEGIES)}")
-    if len(set(asked)) != len(asked):
-        raise SystemExit("--strategies names a strategy twice")
-    return cast(tuple[RoutingStrategy, ...], tuple(asked))
+def parse_arms(value: str) -> dict[str, tuple[RoutingStrategy, Effort]]:
+    arms: dict[str, tuple[RoutingStrategy, Effort]] = {}
+    for name in value.split(","):
+        strategy, _, effort = name.partition(":")
+        effort = effort or DEFAULT_EFFORT
+        if strategy not in STRATEGIES or effort not in EFFORTS:
+            raise SystemExit(
+                f"unknown arm {name!r}: a strategy ({', '.join(STRATEGIES)}) and, after a "
+                f"colon, an effort ({', '.join(EFFORTS)})"
+            )
+        arm = (strategy, effort)
+        if arm in arms.values():
+            raise SystemExit(f"--arms names {name!r} twice")
+        arms[name] = arm
+    return arms
 
 
 async def _amain(args: argparse.Namespace) -> int:
@@ -319,7 +379,7 @@ async def _amain(args: argparse.Namespace) -> int:
         raise SystemExit(
             "the experiment name takes letters, digits, '.', '_' and '-', up to 64"
         )
-    strategies = _strategies(args.strategies)
+    arms = parse_arms(args.arms)
     # Read before GitHub is switched off, which rebuilds the settings: same value either way, but
     # this one is the application's database and nothing below may confuse it with the scratch one.
     results_url = get_settings().database_url
@@ -336,7 +396,7 @@ async def _amain(args: argparse.Namespace) -> int:
     experiment = Experiment(
         name=args.name,
         dataset=args.dataset.stem,
-        strategies=strategies,
+        arms=arms,
         provider=args.provider,
         tiers=tiers,
         budget=Budget(
@@ -372,7 +432,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--provider", choices=["anthropic", "fake"], default="anthropic"
     )
-    parser.add_argument("--strategies", default=",".join(STRATEGIES))
+    parser.add_argument("--arms", default=DEFAULT_ARMS)
     parser.add_argument(
         "--self-review", action="store_true", help="one more model call per item"
     )

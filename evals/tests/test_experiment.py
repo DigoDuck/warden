@@ -217,6 +217,34 @@ async def test_a_lower_effort_is_the_coders_and_never_the_reviewers(
     assert client.efforts == sent
 
 
+@aio
+async def test_each_arm_runs_at_its_own_effort_the_self_review_included(
+    ctx: runner.Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _Client()
+    strong = AnthropicProvider(cast(AsyncAnthropic, client), model="claude-opus-5-5")
+
+    async def asks_once(item: Item, _: Any, factory: Any, *__: Any, **___: Any) -> Any:
+        with pytest.raises(ProviderError):
+            await factory().generate([UserMessage(text="do it")])
+        return ItemResult(id=item.id, state="done", task_id=uuid.uuid4())
+
+    async def reviews(_: Any, __: Any, provider: Any) -> None:
+        with pytest.raises(ProviderError):
+            await provider.generate([UserMessage(text="was it right?")])
+
+    monkeypatch.setattr(coding, "run_item", asks_once)
+    monkeypatch.setattr(experiment, "self_review", reviews)
+    await experiment.run(
+        _spec(f"effort-{uuid.uuid4().hex[:8]}", provider="anthropic", self_review=True),
+        _items("issue-01"),
+        ctx,
+        ctx.session_factory,
+        lambda item: lambda: strong,
+    )
+    assert client.efforts == ["high"] * 6 + ["medium"] * 2
+
+
 def test_by_default_the_experiment_has_the_four_arms() -> None:
     assert experiment.parse_arms(experiment.DEFAULT_ARMS) == ALL
 
