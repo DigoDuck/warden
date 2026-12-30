@@ -17,4 +17,7 @@ script:
           +    return [w for w in _WIDGETS.values() if q.lower() in w.name.lower()]
            
   - tool_call: { name: finish, args: { summary: "Made /widgets/search case-insensitive." } }
+  # Only asked with `evals.experiment --self-review` (ADR-042).
+  - text: '{"passed": true, "findings": []}'
+    stop_reason: end_turn
   - tool_call: { name: submit_verdict, args: { passed: true, findings: [] } }

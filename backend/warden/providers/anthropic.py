@@ -5,7 +5,7 @@ without a network call and without an API key.
 """
 
 from collections.abc import Sequence
-from typing import Final
+from typing import Final, Literal
 
 from anthropic import AnthropicError, APIConnectionError, AsyncAnthropic, omit
 from anthropic.types import (
@@ -34,10 +34,11 @@ from warden.providers.base import (
 
 PROVIDER_NAME = "anthropic"
 DEFAULT_MODEL = "claude-opus-5-5"
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
 # Sent on every call, never left to the model's default. Claude Opus 5.5 defaults to `medium`,
 # one level below Claude Opus 5's `high`: upgrading the model name alone would quietly make the
 # coder, the planner and the reviewer shallower. `high` is the documented minimum for
-# intelligence-sensitive work; routing (week 8) is where a cheaper effort per call would live.
+# intelligence-sensitive work. Only an experiment asks for another one (ADR-042).
 DEFAULT_EFFORT: Final = "high"
 # What a routing strategy uses when it does not need the default model (ADR-041).
 DEFAULT_CHEAP_MODEL: Final = "claude-haiku-5-5"
@@ -163,11 +164,22 @@ class AnthropicProvider:
 
     name = PROVIDER_NAME
 
-    def __init__(self, client: AsyncAnthropic | None = None, *, model: str = DEFAULT_MODEL) -> None:
+    def __init__(
+        self,
+        client: AsyncAnthropic | None = None,
+        *,
+        model: str = DEFAULT_MODEL,
+        effort: Effort = DEFAULT_EFFORT,
+    ) -> None:
         # The client is injected so tests never construct one and never need a key. A bare
         # AsyncAnthropic() resolves credentials from the environment on its own.
         self._client = client or AsyncAnthropic(max_retries=ANTHROPIC_MAX_RETRIES)
         self._model = model
+        self._effort = effort
+
+    def at_effort(self, effort: Effort) -> "AnthropicProvider":
+        """The same client and model, asked to think more or less."""
+        return AnthropicProvider(self._client, model=self._model, effort=effort)
 
     async def generate(
         self,
@@ -203,7 +215,7 @@ class AnthropicProvider:
                 messages=to_anthropic_messages(messages),
                 tools=to_anthropic_tools(tools) if tools else omit,
                 system=system if system is not None else omit,
-                output_config=omit if requested in _WITHOUT_EFFORT else {"effort": DEFAULT_EFFORT},
+                output_config=omit if requested in _WITHOUT_EFFORT else {"effort": self._effort},
             )
             response = await raw.parse()
         except AnthropicError as exc:

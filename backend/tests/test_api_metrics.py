@@ -6,6 +6,7 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -69,6 +70,8 @@ async def _task(
     seconds: int = 10,
     finished_at: datetime = NOW,
     strategy: str | None = None,
+    escalated_from: uuid.UUID | None = None,
+    purpose: str = "agent",
 ) -> uuid.UUID:
     async with sf() as s:
         task = Task(
@@ -77,6 +80,7 @@ async def _task(
             spec="x",
             status=status,
             routing_strategy=strategy,
+            escalated_from=escalated_from,
             started_at=finished_at - timedelta(seconds=seconds),
             finished_at=finished_at,
         )
@@ -88,7 +92,7 @@ async def _task(
                     task_id=task.id,
                     provider="fake",
                     model="m",
-                    purpose="coder",
+                    purpose=purpose,
                     cost_usd=Decimal(cost),
                     tokens_in=100,
                     tokens_out=10,
@@ -239,3 +243,105 @@ async def test_strategy_filters_by_the_tasks_routing_strategy(
         "/metrics/summary", headers=headers, params={"strategy": "cheap_first_escalate"}
     )
     assert response.json()["tasks"] == 2
+
+
+# --- an escalation is one task in two attempts (ADR-042) ---------------------------------------
+
+
+async def _summary(
+    client: AsyncClient,
+    sf: async_sessionmaker[AsyncSession],
+    keys: KeyPair,
+    user: User,
+    **params: str,
+) -> dict[str, Any]:
+    headers = await _headers(sf, keys, user, ["tasks:read"])
+    response = await client.get("/metrics/summary", headers=headers, params=params)
+    assert response.status_code == 200
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def test_a_rescued_task_is_one_success_that_cost_both_attempts(
+    client: AsyncClient, session_factory: async_sessionmaker[AsyncSession], keys: KeyPair
+) -> None:
+    user = await _user(session_factory)
+    cheap = "cheap_first_escalate"
+    first = await _task(session_factory, user, "FAILED", cost="0.10", seconds=20, strategy=cheap)
+    await _task(
+        session_factory,
+        user,
+        "SUCCEEDED",
+        cost="0.30",
+        seconds=40,
+        strategy=cheap,
+        escalated_from=first,
+    )
+    await _task(session_factory, user, "SUCCEEDED", cost="0.10", seconds=5, strategy=cheap)
+
+    body = await _summary(client, session_factory, keys, user)
+
+    assert (body["tasks"], body["successes"], body["by_status"]["FAILED"]) == (2, 2, 0)
+    assert Decimal(body["cost_total"]) == Decimal("0.50")
+    assert Decimal(body["cost_per_success"]) == Decimal("0.25")
+    assert body["tokens_in_per_task"] == 150  # three calls of 100, two tasks
+    assert body["latency_p95_s"] == 60  # both attempts, what the person waited for
+    assert body["escalation_rate"] == 0.5
+
+
+async def test_an_escalation_still_running_is_not_a_failure_yet(
+    client: AsyncClient, session_factory: async_sessionmaker[AsyncSession], keys: KeyPair
+) -> None:
+    user = await _user(session_factory)
+    first = await _task(session_factory, user, "FAILED", cost="0.10")
+    await _task(session_factory, user, "RUNNING", escalated_from=first)
+    body = await _summary(client, session_factory, keys, user)
+    assert (body["tasks"], body["success_rate"], body["escalation_rate"]) == (0, None, None)
+
+
+async def test_an_escalation_belongs_to_the_day_its_last_attempt_ended(
+    client: AsyncClient, session_factory: async_sessionmaker[AsyncSession], keys: KeyPair
+) -> None:
+    user = await _user(session_factory)
+    day = timedelta(days=1)
+    first = await _task(session_factory, user, "FAILED", cost="0.10", finished_at=NOW - day)
+    await _task(session_factory, user, "SUCCEEDED", cost="0.30", escalated_from=first)
+
+    before = await _summary(client, session_factory, keys, user, to=(NOW - day / 2).isoformat())
+    after = await _summary(
+        client, session_factory, keys, user, **{"from": (NOW - day / 2).isoformat()}
+    )
+    assert before["tasks"] == 0
+    assert (after["tasks"], Decimal(after["cost_total"])) == (1, Decimal("0.40"))
+
+
+async def test_the_strategies_are_compared_side_by_side_with_what_reviewing_cost(
+    client: AsyncClient, session_factory: async_sessionmaker[AsyncSession], keys: KeyPair
+) -> None:
+    user = await _user(session_factory)
+    await _task(session_factory, user, "SUCCEEDED", cost="0.40", strategy="frontier_always")
+    await _task(
+        session_factory,
+        user,
+        "FAILED",
+        cost="0.05",
+        strategy="capability_based",
+        purpose="reviewer",
+    )
+    await _task(session_factory, user, "SUCCEEDED", cost="0.20")
+
+    body = await _summary(client, session_factory, keys, user)
+
+    # No strategy first, then the order the strategies are declared in; none without a task.
+    assert [g["strategy"] for g in body["by_strategy"]] == [
+        None,
+        "frontier_always",
+        "capability_based",
+    ]
+    assert [g["success_rate"] for g in body["by_strategy"]] == [1, 1, 0]
+    assert [Decimal(g["review_cost_total"]) for g in body["by_strategy"]] == [
+        Decimal(0),
+        Decimal(0),
+        Decimal("0.05"),
+    ]
+    assert Decimal(body["review_cost_total"]) == Decimal("0.05")

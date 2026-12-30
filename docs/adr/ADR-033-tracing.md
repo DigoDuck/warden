@@ -91,6 +91,7 @@ OpenTelemetry, que só pode ser chamado uma vez por processo.
   depende só dele: o modelo nunca vê credencial (ADR-006) e span é allow-list de chaves.
 - **Não há `context.build` nem `mcp.call`**, do §20: os módulos não existem ainda.
 - **A API não tem spans.** Só o worker é instrumentado; `api/app.py` fica de fora desta trilha.
+  (Desde a ADR-042, as requisições que mudam algo têm.)
 - O span raiz termina quando o primeiro claim termina; os `task.run` seguintes começam depois dele
   (Jaeger mostra assim: filhos fora do intervalo do pai).
 - Sem amostragem: toda tarefa é exportada. Aceitável no volume do projeto.

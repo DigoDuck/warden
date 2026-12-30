@@ -567,7 +567,7 @@ def _planted() -> str:
 
 def test_a_printed_detail_is_redacted(capsys: pytest.CaptureFixture[str]) -> None:
     for state in ("error", "done"):
-        coding._print_result(
+        coding.print_result(
             ItemResult(id=state, state=state, detail=f"leaked {_planted()} here")
         )
 

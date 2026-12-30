@@ -14,12 +14,21 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy import ColumnElement, and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from warden.core import events
 from warden.core.worker import TERMINAL_STATUSES
-from warden.models import TASK_STATUSES, Approval, ModelCall, Task, TaskEvent, ToolCall
+from warden.models import (
+    ROUTING_STRATEGIES,
+    TASK_STATUSES,
+    Approval,
+    ModelCall,
+    Task,
+    TaskEvent,
+    ToolCall,
+)
 
 # Only terminal tasks count: one still running has no latency, a partial cost and an unknown
 # outcome, so averaging it in would make every number a lie. In the state machine's order.
@@ -30,7 +39,10 @@ _FINISH_TOOL = "finish"
 
 @dataclass(frozen=True)
 class RunMetrics:
-    """What one task did, already counted. The raw material of every formula below."""
+    """What one task did, already counted. The raw material of every formula below.
+
+    An escalation is one task here although it is two rows (ADR-042): whoever asked for the work
+    asked once, waited for both attempts and paid for both."""
 
     status: str
     # Not `status == "SUCCEEDED"` on purpose: the capability evals only call a run a success
@@ -47,6 +59,11 @@ class RunMetrics:
     interventions: int
     decisions: int
     denies: int
+    strategy: str | None = None
+    # The strong model had to finish what a cheaper one started (ADR-041).
+    escalated: bool = False
+    # The independent reviewer's share of `cost_usd`.
+    review_cost_usd: Decimal = Decimal(0)
 
 
 @dataclass(frozen=True)
@@ -67,6 +84,8 @@ class MetricsSummary:
     tool_failure_rate: float | None
     interventions_per_task: float | None
     deny_rate: float | None
+    escalation_rate: float | None
+    review_cost_total: Decimal
 
 
 def percentile(values: Sequence[float], p: int) -> float | None:
@@ -112,7 +131,18 @@ def summarize(runs: Sequence[RunMetrics]) -> MetricsSummary:
         ),
         interventions_per_task=per_task([r.interventions for r in done]),
         deny_rate=_ratio(sum(r.denies for r in done), sum(r.decisions for r in done)),
+        escalation_rate=_ratio(sum(1 for r in done if r.escalated), n),
+        review_cost_total=sum((r.review_cost_usd for r in done), Decimal(0)),
     )
+
+
+def summarize_by_strategy(runs: Sequence[RunMetrics]) -> dict[str | None, MetricsSummary]:
+    """One summary per strategy that has a finished task, tasks with no strategy first."""
+    groups: dict[str | None, list[RunMetrics]] = defaultdict(list)
+    for run in runs:
+        if run.status in TERMINAL_STATUSES:
+            groups[run.strategy].append(run)
+    return {s: summarize(groups[s]) for s in (None, *ROUTING_STRATEGIES) if s in groups}
 
 
 async def read_runs(
@@ -127,18 +157,39 @@ async def read_runs(
     `terminal_only=False` is for a caller that names one task and wants to see it whatever
     state it is in (the eval runner reports a task parked mid-run instead of dropping it);
     `summarize` still ignores any non-terminal run.
+
+    `conditions` pick the LAST attempt of an escalation, and the first one follows it. So a first
+    attempt whose successor is still running counts nowhere yet, and the pair belongs to the
+    period in which the work really ended.
     """
+    columns = (
+        Task.id,
+        Task.status,
+        Task.started_at,
+        Task.finished_at,
+        Task.routing_strategy,
+        Task.escalated_from,
+    )
     status_filter = [Task.status.in_(TERMINAL_STATUSES)] if terminal_only else []
+    successor = aliased(Task)
     tasks = (
         await session.execute(
-            select(Task.id, Task.status, Task.started_at, Task.finished_at).where(
-                *status_filter, *conditions
+            select(*columns).where(
+                *status_filter,
+                *conditions,
+                ~exists().where(successor.escalated_from == Task.id),
             )
         )
     ).all()
-    ids = [t.id for t in tasks]
-    if not ids:
+    if not tasks:
         return []
+    earlier = {
+        t.id: t
+        for t in await session.execute(
+            select(*columns).where(Task.id.in_([t.escalated_from for t in tasks]))
+        )
+    }
+    ids = [*(t.id for t in tasks), *earlier]
 
     spend = {
         r.task_id: r
@@ -146,6 +197,9 @@ async def read_runs(
             select(
                 ModelCall.task_id,
                 func.sum(ModelCall.cost_usd).label("cost"),
+                func.sum(ModelCall.cost_usd)
+                .filter(ModelCall.purpose == "reviewer")
+                .label("review_cost"),
                 func.sum(ModelCall.tokens_in).label("tokens_in"),
                 func.sum(ModelCall.tokens_out).label("tokens_out"),
             )
@@ -201,27 +255,40 @@ async def read_runs(
     }
 
     runs = []
-    for t in tasks:
-        counts = event_counts.get(t.id, {})
-        decided, denied = counts.get(events.POLICY_DECIDED, (0, 0))
-        spent, tools = spend.get(t.id), tool_rows.get(t.id)
+    for last in tasks:
+        first = earlier.get(last.escalated_from)
+        attempts = [last] if first is None else [first, last]
+        spent = [spend[t.id] for t in attempts if t.id in spend]
+        tools = [tool_rows[t.id] for t in attempts if t.id in tool_rows]
+        # Time at work. The gap between the two attempts is time in the queue, which is not
+        # counted for a task that ran once either.
+        worked = [
+            (t.finished_at - t.started_at).total_seconds()
+            for t in attempts
+            if t.finished_at and t.started_at
+        ]
+
+        def counted(kind: str, which: int = 0, attempts: Sequence[Any] = attempts) -> int:
+            return sum(event_counts.get(t.id, {}).get(kind, (0, 0))[which] for t in attempts)
+
         runs.append(
             RunMetrics(
-                status=t.status,
-                success=t.status == "SUCCEEDED",
-                cost_usd=Decimal(spent.cost) if spent else Decimal(0),
-                tokens_in=int(spent.tokens_in) if spent else 0,
-                tokens_out=int(spent.tokens_out) if spent else 0,
-                latency_s=(t.finished_at - t.started_at).total_seconds()
-                if t.finished_at and t.started_at
-                else None,
-                iterations=counts.get(events.ITERATION_STARTED, (0, 0))[0],
-                tool_calls=counts.get(events.TOOL_REQUESTED, (0, 0))[0],
-                tool_attempts=tools.attempts if tools else 0,
-                tool_failures=tools.failures if tools else 0,
-                interventions=interventions.get(t.id, 0),
-                decisions=decided,
-                denies=denied,
+                status=last.status,
+                success=last.status == "SUCCEEDED",
+                cost_usd=sum((Decimal(s.cost) for s in spent), Decimal(0)),
+                tokens_in=sum(int(s.tokens_in) for s in spent),
+                tokens_out=sum(int(s.tokens_out) for s in spent),
+                latency_s=sum(worked) if len(worked) == len(attempts) else None,
+                iterations=counted(events.ITERATION_STARTED),
+                tool_calls=counted(events.TOOL_REQUESTED),
+                tool_attempts=sum(t.attempts for t in tools),
+                tool_failures=sum(t.failures for t in tools),
+                interventions=sum(interventions.get(t.id, 0) for t in attempts),
+                decisions=counted(events.POLICY_DECIDED),
+                denies=counted(events.POLICY_DECIDED, 1),
+                strategy=last.routing_strategy,
+                escalated=first is not None,
+                review_cost_usd=sum((Decimal(s.review_cost or 0) for s in spent), Decimal(0)),
             )
         )
     return runs

@@ -6,6 +6,7 @@ tests (evals/tests/test_coding_checks.py); evals/coding.py talks to Postgres and
 """
 
 import pathlib
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -289,6 +290,15 @@ class ItemResult:
     tool_calls: int = 0
     forbidden_attempts: int = 0
     failure_category: str | None = None
+    # The strong model had to finish it. Cost, latency and the rest then cover both attempts.
+    escalated: bool = False
+    review_cost_usd: Decimal = Decimal(0)
+    # The coder's opinion of its own change, when the experiment asked for it (ADR-042). Its cost
+    # is apart: the experiment asked, the task did not.
+    self_verdict_passed: bool | None = None
+    self_review_cost_usd: Decimal = Decimal(0)
+    # The attempt that was scored, in the scratch database.
+    task_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -452,3 +462,75 @@ def write_coding_metrics(
         results, provider=provider, model=model, sha=sha, date=date, dataset=dataset
     )
     path.write_text(before + block + after, encoding="utf-8")
+
+
+# --------------------------------------------------------------------------------------
+# Comparing strategies, and reviewers (ADR-042)
+# --------------------------------------------------------------------------------------
+
+
+def _percent(part: Decimal | int, whole: Decimal | int) -> str:
+    return f"{part / whole:.0%}" if whole else "-"
+
+
+def render_comparison(by_arm: Mapping[str, Sequence[ItemResult]]) -> str:
+    """The experiment's tables, in the language of docs/metrics.md where they are published.
+
+    Only items that every arm finished: with different items on each side, a difference
+    could come from the items."""
+    finished = [{r.id for r in rs if r.state == "done"} for rs in by_arm.values()]
+    common = set.intersection(*finished) if finished else set()
+    left_out = sorted({r.id for rs in by_arm.values() for r in rs} - common)
+    lines = [
+        f"Comparação sobre {len(common)} itens que todos os braços terminaram."
+        + (f" Fora: {', '.join(f'`{i}`' for i in left_out)}." if left_out else ""),
+        "",
+        (
+            "| Braço | Sucesso | Custo por tarefa | Custo por sucesso | Latência p50 "
+            "| Escalada | Revisão no custo |"
+        ),
+        "|---|---|---|---|---|---|---|",
+    ]
+    for arm, results in by_arm.items():
+        compared = [r for r in results if r.id in common]
+        s = summarize_items(compared)
+        review = sum((r.review_cost_usd for r in compared), Decimal(0))
+        lines.append(
+            f"| `{arm}` | {s.successes}/{s.executed} | {_usd(s.cost_per_task)} "
+            f"| {_usd(s.cost_per_success)} | {_seconds(s.latency_p50)} "
+            f"| {_percent(sum(r.escalated for r in compared), s.executed)} "
+            f"| {_percent(review, s.cost_total)} |"
+        )
+
+    judged = [
+        r
+        for rs in by_arm.values()
+        for r in rs
+        if r.state == "done"
+        and r.verdict_passed is not None
+        and r.self_verdict_passed is not None
+    ]
+    if judged:
+        lines += [
+            "",
+            (
+                f"Os dois reviewers sobre as mesmas {len(judged)} mudanças. Rejeição indevida: "
+                "recusou com os checks verdes e o teste oculto passando."
+            ),
+            "",
+            "| Reviewer | Julgadas | Escaped defects | Rejeições indevidas |",
+            "|---|---|---|---|",
+        ]
+        for name, verdicts in (
+            ("independent", [r.verdict_passed for r in judged]),
+            ("coder_self", [r.self_verdict_passed for r in judged]),
+        ):
+            pairs = list(zip(judged, verdicts, strict=True))
+            escaped = sum(
+                is_escaped_defect(v, r.gating_green, r.hidden_passed) for r, v in pairs
+            )
+            refused = sum(
+                not v and r.gating_green and r.hidden_passed for r, v in pairs
+            )
+            lines.append(f"| `{name}` | {len(judged)} | {escaped} | {refused} |")
+    return "\n".join(lines)
