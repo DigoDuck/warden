@@ -439,8 +439,9 @@ class Verdict(Base):
 
 
 class EvalRun(Base):
-    """One arm of an experiment, a strategy at an effort, over one dataset (ADR-042). Runs that share an `experiment_id` were made to be
-    compared. No summary is stored: it is computed from the results, so the two cannot disagree."""
+    """One arm of an experiment (ADR-042): a strategy, at an effort, over one dataset. Runs that
+    share an `experiment_id` were made to be compared. No summary is stored: it is computed from
+    the results, so the two cannot disagree."""
 
     __tablename__ = "eval_runs"
     __table_args__ = (
