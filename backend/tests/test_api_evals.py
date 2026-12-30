@@ -169,7 +169,8 @@ async def test_two_rounds_of_an_arm_are_one_arm_measured_twice(
     headers: dict[str, str],
 ) -> None:
     await _run(session_factory, "twice", {"a": {}}, git_sha="abc1234")
-    await _run(session_factory, "twice", {"a": LOST}, git_sha="def5678")
+    later = NOW + timedelta(hours=1)
+    await _run(session_factory, "twice", {"a": LOST}, git_sha="def5678", started_at=later)
     body = (await client.get("/evals/experiments/twice", headers=headers)).json()
     (arm,) = body["arms"]
     assert (arm["runs"], arm["scored"], arm["successes"]) == (2, 2, 1)
