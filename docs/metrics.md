@@ -123,8 +123,9 @@ Ainda não medido.
 
 O modelo forte erra pouco, então comparar reviewers sobre o trabalho dele dá "0 contra 0". Aqui a
 resposta é conhecida: 10 mudanças certas e 20 iguais a elas, exceto por um defeito que passa em lint,
-tipos e testes. O reviewer independente vê a mudança como trabalho de outro; o mesmo modelo a julga de
-novo como se a tivesse escrito. O desenho e os limites estão na
+tipos e testes. O mesmo modelo julga cada uma três vezes: como o reviewer independente de produção, que
+lê só o diff (`independent`); como o mesmo reviewer lendo também os arquivos alterados inteiros
+(`independent_with_files`); e como se fosse o autor (`coder_self`). O desenho e os limites estão na
 [ADR-044](adr/ADR-044-planted-defects.md).
 
 Rodar (gasta dinheiro): `make evals-reviewers`. Ensaiar de graça: `make evals-reviewers PROVIDER=fake`.
